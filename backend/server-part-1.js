@@ -214,7 +214,7 @@ async function frostCheck(id) {
   try {
     const r = await fetch("https://sms.frostwood.co.ke/api/v1/messages/" + id, { headers: { Authorization: "Bearer " + process.env.FROST_API_KEY } });
     const m = await r.json().catch(() => ({}));
-    console.log("Frostwood message", id, JSON.stringify({ submission: m.submission_status, delivery: m.delivery_status, billing: m.billing_status, error: m.error || null }));
+    console.log("Frostwood message", id, JSON.stringify({ to: m.to, submission: m.submission_status, delivery: m.delivery_status, billing: m.billing_status, error: m.error || null }));
   } catch (e) { console.log("Frostwood status check failed:", e.message); }
 }
 // Frostwood sends the SMS when FROST_API_KEY is set. Endpoint: POST /sms (sender_id optional when the account has one approved sender).
@@ -232,6 +232,7 @@ async function sendSms(to, text) {
       const e = j.error || {};
       throw new Error("Frostwood " + (e.code || r.status) + ": " + (e.message || "request failed"));
     }
+    console.log("Frostwood sent to", local, "accepted as", JSON.stringify(j.messages || []));
     const mid = j.messages && j.messages[0] && j.messages[0].id;
     if (mid) { setTimeout(() => frostCheck(mid), 20000); setTimeout(() => frostCheck(mid), 300000); } // the second check shows the final delivery report
     return; // 202 = accepted and queued
