@@ -969,4 +969,66 @@ app.post("/api/communities/:id/settings", need, wrap(async (req, res) => {
     [cid, name, about, pub, mode, photo !== undefined, photo === undefined ? null : photo]);
   res.json({ ok: true });
 }));
+// Search posts (plain text on the server). Only posts this person is allowed to see.
+app.get("/api/search-posts", need, wrap(async (req, res) => {
+  const q = String(req.query.q || "").trim().slice(0, 60);
+  if (q.length < 2) return res.json({ posts: [] });
+  const like = "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
+  const r = await db.query(`SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE ${POST_OK} AND p.body ILIKE $2 ORDER BY p.id DESC LIMIT 30`, [req.uid, like]);
+  res.json({ posts: r.rows });
+}));
+// ---- Scheduled messages: the text is already encrypted on the phone; the server only waits and then delivers it ----
+app.post("/api/scheduled", need, wrap(async (req, res) => {
+  const to = String(req.body.to || "").toLowerCase();
+  if (!isId(to) || to === req.uid) return bad(res, "Invalid recipient.");
+  const body = String(req.body.body || "");
+  if (!body.startsWith("e2e1:") || body.length > 40000) return bad(res, "Scheduled messages must be end-to-end encrypted.");
+  const when = new Date(req.body.send_at), now = Date.now();
+  if (isNaN(when.getTime()) || when.getTime() < now + 60000) return bad(res, "Choose a time at least 1 minute ahead.");
+  if (when.getTime() > now + 30 * 86400000) return bad(res, "You can schedule up to 30 days ahead.");
+  if (!(await db.query("SELECT 1 FROM users WHERE id=$1", [to])).rowCount) return bad(res, "Recipient not found.", 404);
+  const gate = await requestGate(req.uid, to);
+  if (gate) return bad(res, gate, 403);
+  const r = await db.query("INSERT INTO scheduled_msgs(from_id,to_id,body,send_at) VALUES($1,$2,$3,$4) RETURNING id", [req.uid, to, body, when]);
+  res.json({ id: r.rows[0].id });
+}));
+app.get("/api/scheduled", need, wrap(async (req, res) => {
+  const r = await db.query("SELECT s.id, s.to_id, s.body, s.send_at, u.name AS to_name FROM scheduled_msgs s JOIN users u ON u.id=s.to_id WHERE s.from_id=$1 AND NOT s.sent ORDER BY s.send_at ASC LIMIT 100", [req.uid]);
+  res.json({ items: r.rows });
+}));
+app.post("/api/scheduled/:id/cancel", need, wrap(async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const r = await db.query("DELETE FROM scheduled_msgs WHERE id=$1 AND from_id=$2 AND NOT sent RETURNING id", [id, req.uid]);
+  if (!r.rowCount) return bad(res, "This message is no longer scheduled.", 404);
+  res.json({ ok: true });
+}));
+// Every 30 seconds: send the scheduled messages that are due, into the chat as normal messages.
+async function deliverScheduled() {
+  const due = (await db.query("SELECT id, from_id, to_id, body FROM scheduled_msgs WHERE NOT sent AND send_at <= now() ORDER BY send_at LIMIT 100")).rows;
+  for (const d of due) {
+    try {
+      const bl = (await db.query("SELECT blocker FROM blocks WHERE (blocker=$1 AND blocked=$2) OR (blocker=$2 AND blocked=$1)", [d.from_id, d.to_id])).rows;
+      const hide = bl.length > 0;
+      const ttl = await chatTtl(d.from_id, d.to_id);
+      await db.query("INSERT INTO messages(from_id,to_id,body,reply,view_once,forwarded,del_to,expires_at) VALUES($1,$2,$3,NULL,false,false,$4,$5)",
+        [d.from_id, d.to_id, d.body, hide, ttl ? new Date(Date.now() + ttl * 1000) : null]);
+      await db.query("UPDATE chat_prefs SET archived=false WHERE (owner=$1 AND peer=$2) OR (owner=$2 AND peer=$1)", [d.from_id, d.to_id]);
+      await db.query("UPDATE scheduled_msgs SET sent=true WHERE id=$1", [d.id]);
+      if (webpush && !hide) notify(d.to_id, "msg", { title: "Orivoclass", body: "New message", tag: "m" + d.from_id, type: "msg", peer: d.from_id }).catch(() => {});
+    } catch (e) { /* tried again on the next round */ }
+  }
+}
+setInterval(() => deliverScheduled().catch(() => {}), 30000);
+// Birthday reminders: once an hour, the followers of someone whose birthday it is today get a notice in their Activity.
+async function birthdayReminders() {
+  const people = (await db.query("SELECT id, name FROM users WHERE birthday_md IS NOT NULL AND NOT banned AND birthday_md = to_char(now() AT TIME ZONE 'Africa/Nairobi', 'MM-DD') LIMIT 500")).rows;
+  for (const p of people) {
+    const fl = (await db.query("SELECT follower FROM follows WHERE followee=$1 LIMIT 1000", [p.id])).rows;
+    for (const f of fl) {
+      const done = (await db.query("SELECT 1 FROM notifications WHERE user_id=$1 AND actor_id=$2 AND kind='birthday' AND created_at > now() - interval '20 hours' LIMIT 1", [f.follower, p.id])).rowCount;
+      if (!done) await db.query("INSERT INTO notifications(user_id,actor_id,kind) VALUES($1,$2,'birthday')", [f.follower, p.id]);
+    }
+  }
+}
+setInterval(() => birthdayReminders().catch(() => {}), 3600000);
 // END OF PART 10
