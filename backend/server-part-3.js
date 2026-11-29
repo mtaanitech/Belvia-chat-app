@@ -35,6 +35,7 @@ app.get("/api/messages/:peer", need, wrap(async (req, res) => {
 }));
 
 app.post("/api/messages", need, wrap(async (req, res) => {
+  if (await onRest(req.uid)) return bad(res, "Your account is resting, so you cannot send messages for now.", 403);
   const raw = String(req.body.body || "").trim();
   const body = raw.startsWith("e2e1:") ? raw.slice(0, 40000) : raw.slice(0, 4000); // encrypted messages are longer
   const reply = req.body.reply ? String(req.body.reply).slice(0, 120) : null;
