@@ -32,6 +32,7 @@ async function visiblePost(uid, id) {
 }
 
 app.post("/api/posts", need, postLimit, wrap(async (req, res) => {
+  if (await onRest(req.uid)) return bad(res, "Your account is resting, so you cannot post for now.", 403);
   if (await isRestricted(req.uid)) return bad(res, "Your account is restricted, so you cannot post for now.", 403);
   const body = String(req.body.body || "").trim().slice(0, 500);
   const image = req.body.image || null;
@@ -42,6 +43,23 @@ app.post("/api/posts", need, postLimit, wrap(async (req, res) => {
   const r = await db.query("INSERT INTO posts(user_id,body,image,audience) VALUES($1,$2,$3,$4) RETURNING id", [req.uid, body, image, req.body.audience === "followers" ? "followers" : "public"]);
   res.json({ id: r.rows[0].id });
 }));
+
+// Asks Sightengine about a JPEG picture (data URL). Blocks it when the nudity score is high.
+async function nudityCheck(dataUrl) {
+  const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl));
+  if (!m) return null;
+  const form = new FormData();
+  form.append("models", "nudity-2.0");
+  form.append("api_user", process.env.SIGHTENGINE_USER);
+  form.append("api_secret", process.env.SIGHTENGINE_SECRET);
+  form.append("media", new Blob([Buffer.from(m[1], "base64")], { type: "image/jpeg" }), "post.jpg");
+  const r = await fetch("https://api.sightengine.com/1.0/check.json", { method: "POST", body: form, signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.status !== "success" || !j.nudity) return null;
+  // raw = clearly nude; sexual_activity and sexual_display are the explicit parts
+  const score = Math.max(j.nudity.raw || 0, j.nudity.sexual_activity || 0, j.nudity.sexual_display || 0);
+  return { blocked: score >= 0.8, score };
+}
 
 app.get("/api/feed", need, wrap(async (req, res) => {
   const following = req.query.scope === "following";
@@ -114,6 +132,7 @@ app.post("/api/posts/views", need, socialLimit, wrap(async (req, res) => { // co
 }));
 
 app.post("/api/posts/:id/like", need, socialLimit, wrap(async (req, res) => {
+  if (await onRest(req.uid)) return bad(res, "Your account is resting, so you cannot like for now.", 403);
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
   if (!(await visiblePost(req.uid, req.params.id))) return bad(res, "This post is not available.", 404);
   if (req.body.like === false) await db.query("DELETE FROM post_likes WHERE post_id=$1 AND user_id=$2", [req.params.id, req.uid]);
@@ -138,6 +157,7 @@ app.get("/api/posts/:id/comments", need, wrap(async (req, res) => {
   res.json({ comments: r.rows, post_owner: p.user_id });
 }));
 app.post("/api/posts/:id/comments", need, commentLimit, wrap(async (req, res) => {
+  if (await onRest(req.uid)) return bad(res, "Your account is resting, so you cannot comment for now.", 403);
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
   if (await isRestricted(req.uid)) return bad(res, "Your account is restricted, so you cannot comment for now.", 403);
   const body = String(req.body.body || "").trim().slice(0, 300);
@@ -260,4 +280,52 @@ app.post("/api/admin/posts/:id/remove", adminLimit, adminOnly, wrap(async (req, 
   if (restrict) await applySanction(r.rows[0].user_id, "restriction", "Posted content that breaks the rules: " + reason); // 24 hours without posting
   res.json({ ok: true, restricted: restrict });
 }));
+// A person on rest (not yet appealed) cannot post, chat, like or comment.
+async function onRest(uid) {
+  return (await db.query("SELECT 1 FROM sanctions WHERE user_id=$1 AND kind='rest' AND until > now() AND appeal_status IS DISTINCT FROM 'accepted' LIMIT 1", [uid])).rowCount > 0;
+}
+// ---- Checks after posting: the post is out at once. Bad words in the text are checked after 2 minutes, the picture after 10. ----
+const BLOCKED = () => (process.env.BLOCKED_WORDS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+function hasBadWords(text) {
+  const list = BLOCKED(); if (!list.length) return false;
+  const t = String(text || "").toLowerCase();
+  return list.some((w) => t.includes(w));
+}
+// A restriction is one event with its reason: the person can appeal it from Account status.
+async function punish(uid, reason, postId) {
+  await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty,post_id) VALUES($1,'restriction',$2,now()+interval '24 hours',15,$3)", [uid, reason, postId || null]);
+  await db.query("UPDATE users SET trust_score=GREATEST(0, COALESCE(trust_score,100)-15), trust_updated_at=now() WHERE id=$1", [uid]);
+  // 10 restrictions in 2 days: 24 hours without posting, chatting, liking or commenting
+  const n = (await db.query("SELECT count(*)::int AS n FROM sanctions WHERE user_id=$1 AND kind='restriction' AND created_at > now() - interval '2 days' AND appeal_status IS DISTINCT FROM 'accepted'", [uid])).rows[0].n;
+  if (n >= 10) await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty) VALUES($1,'rest','Too many restrictions in 2 days. For 24 hours you cannot post, chat, like or comment.', now() + interval '24 hours', 0)", [uid]);
+  // trust score at 20 or lower: 3 days of rest the first time, 7 days the next time
+  const t = (await db.query("SELECT trust_score FROM users WHERE id=$1", [uid])).rows[0];
+  if (t && t.trust_score <= 20) {
+    const before = (await db.query("SELECT count(*)::int AS n FROM sanctions WHERE user_id=$1 AND kind='rest' AND reason LIKE 'Trust score%'", [uid])).rows[0].n;
+    const days = before ? 7 : 3;
+    await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty) VALUES($1,'rest',$2, now() + make_interval(days => $3), 0)", [uid, "Trust score too low. Account rest for " + days + " days, and you cannot post, chat, like or comment.", days]);
+  }
+}
+async function moderatePosts() {
+  const rows = (await db.query("SELECT id, user_id, body, image, created_at FROM posts WHERE NOT checked AND NOT removed AND created_at > now() - interval '2 hours' AND created_at < now() - interval '2 minutes' ORDER BY id LIMIT 50")).rows;
+  for (const p of rows) {
+    try {
+      if (hasBadWords(p.body)) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='words' WHERE id=$1", [p.id]); await punish(p.user_id, "A post had words that are not allowed on Orivoclass.", p.id); continue; }
+      const ageMin = (Date.now() - new Date(p.created_at).getTime()) / 60000;
+      if (p.image && ageMin >= 10 && process.env.SIGHTENGINE_USER && process.env.SIGHTENGINE_SECRET) {
+        const v = await nudityCheck(p.image).catch(() => null);
+        if (!v) continue; // try again on the next round
+        if (v.blocked) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='nudity' WHERE id=$1", [p.id]); await punish(p.user_id, "A picture on a post showed nudity, which is not allowed.", p.id); continue; }
+      }
+      if (!p.image || ageMin >= 10) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]);
+    } catch (e) { /* tried again on the next round */ }
+  }
+  // comments on posts: bad words are removed the same way, after 2 minutes
+  const cs = (await db.query("SELECT id, user_id, body FROM post_comments WHERE NOT checked AND NOT removed AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '2 hours' LIMIT 100")).rows;
+  for (const c of cs) {
+    await db.query("UPDATE post_comments SET checked=true WHERE id=$1", [c.id]);
+    if (hasBadWords(c.body)) { await db.query("UPDATE post_comments SET removed=true WHERE id=$1", [c.id]); await punish(c.user_id, "A comment had words that are not allowed on Orivoclass.", null); }
+  }
+}
+setInterval(() => moderatePosts().catch(() => {}), 120000);
 // END OF PART 9
