@@ -294,6 +294,7 @@ function hasBadWords(text) {
 }
 // A restriction is one event with its reason: the person can appeal it from Account status.
 async function punish(uid, reason, postId) {
+  await db.query("INSERT INTO notifications(user_id,actor_id,kind,post_id) VALUES($1,$1,'moderation',$2)", [uid, postId || null]);
   await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty,post_id) VALUES($1,'restriction',$2,now()+interval '24 hours',15,$3)", [uid, reason, postId || null]);
   await db.query("UPDATE users SET trust_score=GREATEST(0, COALESCE(trust_score,100)-15), trust_updated_at=now() WHERE id=$1", [uid]);
   // 10 restrictions in 2 days: 24 hours without posting, chatting, liking or commenting
@@ -308,25 +309,25 @@ async function punish(uid, reason, postId) {
   }
 }
 async function moderatePosts() {
-  const rows = (await db.query("SELECT id, user_id, body, image, created_at FROM posts WHERE NOT checked AND NOT removed AND created_at > now() - interval '2 hours' AND created_at < now() - interval '2 minutes' ORDER BY id LIMIT 50")).rows;
+  const rows = (await db.query("SELECT id, user_id, body, image, created_at FROM posts WHERE NOT checked AND NOT removed AND created_at > now() - interval '2 hours' AND created_at < now() - interval '15 seconds' ORDER BY id LIMIT 50")).rows;
   for (const p of rows) {
     try {
       if (hasBadWords(p.body)) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='words' WHERE id=$1", [p.id]); await punish(p.user_id, "A post had words that are not allowed on Orivoclass.", p.id); continue; }
       const ageMin = (Date.now() - new Date(p.created_at).getTime()) / 60000;
-      if (p.image && ageMin >= 10 && process.env.SIGHTENGINE_USER && process.env.SIGHTENGINE_SECRET) {
+      if (p.image && process.env.SIGHTENGINE_USER && process.env.SIGHTENGINE_SECRET) {
         const v = await nudityCheck(p.image).catch(() => null);
         if (!v) continue; // try again on the next round
         if (v.blocked) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='nudity' WHERE id=$1", [p.id]); await punish(p.user_id, "A picture on a post showed nudity, which is not allowed.", p.id); continue; }
       }
-      if (!p.image || ageMin >= 10) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]);
+      if (!p.image || !process.env.SIGHTENGINE_USER || ageMin >= 0.25) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]);
     } catch (e) { /* tried again on the next round */ }
   }
   // comments on posts: bad words are removed the same way, after 2 minutes
-  const cs = (await db.query("SELECT id, user_id, body FROM post_comments WHERE NOT checked AND NOT removed AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '2 hours' LIMIT 100")).rows;
+  const cs = (await db.query("SELECT id, user_id, body FROM post_comments WHERE NOT checked AND NOT removed AND created_at < now() - interval '15 seconds' AND created_at > now() - interval '2 hours' LIMIT 100")).rows;
   for (const c of cs) {
     await db.query("UPDATE post_comments SET checked=true WHERE id=$1", [c.id]);
     if (hasBadWords(c.body)) { await db.query("UPDATE post_comments SET removed=true WHERE id=$1", [c.id]); await punish(c.user_id, "A comment had words that are not allowed on Orivoclass.", null); }
   }
 }
-setInterval(() => moderatePosts().catch(() => {}), 120000);
+setInterval(() => moderatePosts().catch(() => {}), 5000);
 // END OF PART 9
