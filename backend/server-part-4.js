@@ -116,7 +116,7 @@ app.post("/api/admin/reports/:id", adminLimit, adminOnly, wrap(async (req, res) 
   res.json({ ok: true });
 }));
 app.get("/api/admin/singles/photos", adminLimit, adminOnly, wrap(async (req, res) => {
-  const r = await db.query("SELECT user_id, nick, photo, date_part('year', age(birth_date))::int AS age FROM singles WHERE photo_review AND photo IS NOT NULL ORDER BY updated_at LIMIT 30");
+  const r = await db.query("SELECT s.user_id, s.nick, s.photo, date_part('year', age(s.birth_date))::int AS age, (SELECT count(*)::int FROM reports x WHERE x.reported=s.user_id) AS reports FROM singles s WHERE s.photo IS NOT NULL AND EXISTS (SELECT 1 FROM reports x WHERE x.reported=s.user_id) ORDER BY s.updated_at DESC LIMIT 30");
   res.json({ photos: r.rows });
 }));
 app.post("/api/admin/singles/:uid", adminLimit, adminOnly, wrap(async (req, res) => {
