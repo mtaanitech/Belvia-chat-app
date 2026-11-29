@@ -312,7 +312,7 @@ async function moderatePosts() {
   const rows = (await db.query("SELECT id, user_id, body, image, created_at FROM posts WHERE NOT checked AND NOT removed AND created_at > now() - interval '2 hours' AND created_at < now() - interval '15 seconds' ORDER BY id LIMIT 50")).rows;
   for (const p of rows) {
     try {
-      if (hasBadWords(p.body)) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='words' WHERE id=$1", [p.id]); await punish(p.user_id, "A post had words that are not allowed on Orivoclass.", p.id); continue; }
+      if (hasBadWords(p.body)) { console.log("Moderation: removed post", p.id, "for blocked words"); await db.query("UPDATE posts SET removed=true, checked=true, flagged='words' WHERE id=$1", [p.id]); await punish(p.user_id, "A post had words that are not allowed on Orivoclass.", p.id); continue; }
       const ageMin = (Date.now() - new Date(p.created_at).getTime()) / 60000;
       if (p.image && process.env.SIGHTENGINE_USER && process.env.SIGHTENGINE_SECRET) {
         const v = await nudityCheck(p.image).catch(() => null);
@@ -320,7 +320,7 @@ async function moderatePosts() {
         if (v.blocked) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='nudity' WHERE id=$1", [p.id]); await punish(p.user_id, "A picture on a post showed nudity, which is not allowed.", p.id); continue; }
       }
       if (!p.image || !process.env.SIGHTENGINE_USER || ageMin >= 0.25) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]);
-    } catch (e) { /* tried again on the next round */ }
+    } catch (e) { console.log("Moderation: post", p.id, e.message); }
   }
   // comments on posts: bad words are removed the same way, after 2 minutes
   const cs = (await db.query("SELECT id, user_id, body FROM post_comments WHERE NOT checked AND NOT removed AND created_at < now() - interval '15 seconds' AND created_at > now() - interval '2 hours' LIMIT 100")).rows;
@@ -329,5 +329,6 @@ async function moderatePosts() {
     if (hasBadWords(c.body)) { await db.query("UPDATE post_comments SET removed=true WHERE id=$1", [c.id]); await punish(c.user_id, "A comment had words that are not allowed on Orivoclass.", null); }
   }
 }
-setInterval(() => moderatePosts().catch(() => {}), 5000);
+setInterval(() => moderatePosts().catch((e) => console.log("Moderation error:", e.message)), 5000);
+console.log("Moderation on. Blocked words:", BLOCKED().length, "| Picture check:", process.env.SIGHTENGINE_USER ? "on" : "off");
 // END OF PART 9
