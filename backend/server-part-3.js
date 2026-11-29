@@ -41,10 +41,7 @@ app.post("/api/messages", need, wrap(async (req, res) => {
   const reply = req.body.reply ? String(req.body.reply).slice(0, 120) : null;
   if (!body) return bad(res, "Message is empty.");
   if (!isId(req.body.to) || req.body.to === req.uid) return bad(res, "Invalid recipient.");
-  if (req.body.once && !req.body.fwd) {
-    const ru = (await db.query("SELECT restricted_until FROM users WHERE id=$1", [req.uid])).rows[0];
-    if (ru && ru.restricted_until && new Date(ru.restricted_until) > new Date()) return bad(res, "Your account is restricted, so you cannot send View Once messages for now.", 403);
-  }
+  // A restriction stops posting only. Chats, including View Once, keep working.
   const ok = await db.query("SELECT 1 FROM users WHERE id=$1", [req.body.to]);
   if (!ok.rowCount) return bad(res, "Recipient not found.", 404);
   const gate = await requestGate(req.uid, req.body.to);
