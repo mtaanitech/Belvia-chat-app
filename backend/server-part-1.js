@@ -257,7 +257,10 @@ app.post("/api/otp/send", authLimit, wrap(async (req, res) => {
   if ((await db.query("SELECT 1 FROM users WHERE phone=$1", [phone])).rowCount) return bad(res, "This number is already registered.", 409);
   const prev = (await db.query("SELECT last_sent FROM otps WHERE phone=$1", [phone])).rows[0];
   if (prev && Date.now() - new Date(prev.last_sent).getTime() < 30000) return bad(res, "Wait 30 seconds before asking for a new code.", 429);
-  const dev = process.env.DEV_SHOW_CODE === "true" && !process.env.FROST_API_KEY && !process.env.MOBI_API_KEY; // codes on screen only when no SMS service is set
+  // Only the numbers listed in DEV_CODE_PHONES see the code on screen (for the owner's testing). Nobody else does.
+  const devPhones = String(process.env.DEV_CODE_PHONES || "").split(",").map((x) => phoneOf(x.trim())).filter((x) => x.length > 8);
+  // DEV_SHOW_CODE=true: every number shows the code on screen (owner's testing only; remove it before others use the app)
+  const dev = process.env.DEV_SHOW_CODE === "true" || devPhones.includes(phone);
   if (!dev && !process.env.FROST_API_KEY && !process.env.MOBI_API_KEY && (!process.env.AT_USERNAME || !process.env.AT_API_KEY)) return bad(res, "SMS is not set up yet.", 503);
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
   await db.query(
