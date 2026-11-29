@@ -317,7 +317,7 @@ async function moderatePosts() {
       const ageMin = (Date.now() - new Date(p.created_at).getTime()) / 60000;
       if (p.image && process.env.SIGHTENGINE_USER && process.env.SIGHTENGINE_SECRET) {
         const v = await nudityCheck(p.image).catch(() => null);
-        if (!v) continue; // try again on the next round
+        if (!v) { if (ageMin >= 10) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]); continue; } // try again for up to 10 minutes, then stop
         if (v.blocked) { await db.query("UPDATE posts SET removed=true, checked=true, flagged='nudity' WHERE id=$1", [p.id]); await punish(p.user_id, "A picture on a post showed nudity, which is not allowed.", p.id); continue; }
       }
       if (!p.image || !process.env.SIGHTENGINE_USER || ageMin >= 0.25) await db.query("UPDATE posts SET checked=true WHERE id=$1", [p.id]);
