@@ -199,7 +199,9 @@ app.put("/api/me", need, wrap(async (req, res) => {
   const pp = ["everyone", "contacts", "nobody"].includes(req.body.photo_privacy) ? req.body.photo_privacy : null;
   const cv = Number.isInteger(req.body.cover) && req.body.cover >= 0 && req.body.cover < 8 ? req.body.cover : null;
   const md = typeof req.body.mood === "string" ? [...req.body.mood].slice(0, 2).join("") : null;
-  const r = await db.query("UPDATE users SET name=$2, about=$3, seen_privacy=COALESCE($4, seen_privacy), photo_privacy=COALESCE($5, photo_privacy), cover=COALESCE($6, cover), mood=COALESCE($7, mood) WHERE id=$1 RETURNING *", [req.uid, name, about, sp, pp, cv, md]);
+  // Birthday: month and day only ("MM-DD"), so no year is stored. Leave it out of the request to keep it.
+  const bd = typeof req.body.birthday === "string" ? (/^\d{2}-\d{2}$/.test(req.body.birthday) ? req.body.birthday : null) : undefined;
+  const r = await db.query("UPDATE users SET name=$2, about=$3, seen_privacy=COALESCE($4, seen_privacy), photo_privacy=COALESCE($5, photo_privacy), cover=COALESCE($6, cover), mood=COALESCE($7, mood), birthday_md=CASE WHEN $8::boolean THEN $9 ELSE birthday_md END WHERE id=$1 RETURNING *", [req.uid, name, about, sp, pp, cv, md, bd !== undefined, bd === undefined ? null : bd]);
   res.json({ user: pub(r.rows[0]) });
 }));
 
