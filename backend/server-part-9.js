@@ -238,7 +238,11 @@ app.post("/api/posts/:id/report", need, reportLimit, wrap(async (req, res) => {
 
 // Admin: look at a post (with its picture) and take it down.
 app.get("/api/admin/posts", adminLimit, adminOnly, wrap(async (req, res) => {
-  const r = await db.query("SELECT p.id, p.user_id, u.name, p.body, (p.image IS NOT NULL) AS has_image, p.removed, p.created_at FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 30");
+  const r = await db.query(`SELECT p.id, p.user_id, u.name, p.body, (p.image IS NOT NULL) AS has_image, p.removed, p.created_at,
+      (SELECT count(*)::int FROM reports x WHERE x.evidence::text LIKE '%"post_id":' || p.id || '%') AS reports
+    FROM posts p JOIN users u ON u.id=p.user_id
+    WHERE EXISTS (SELECT 1 FROM reports x WHERE x.evidence::text LIKE '%"post_id":' || p.id || '%')
+    ORDER BY p.id DESC LIMIT 30`);
   res.json({ posts: r.rows });
 }));
 app.get("/api/admin/posts/:id", adminLimit, adminOnly, wrap(async (req, res) => {
