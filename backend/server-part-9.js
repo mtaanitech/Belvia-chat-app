@@ -121,7 +121,8 @@ app.get("/api/posts/:id/image", need, wrap(async (req, res) => {
 
 app.delete("/api/posts/:id", need, wrap(async (req, res) => {
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
-  await db.query("DELETE FROM posts WHERE id=$1 AND user_id=$2", [req.params.id, req.uid]);
+  // hidden for everyone at once (not really erased, so the reports and the admin still have it)
+  await db.query("UPDATE posts SET removed=true WHERE id=$1 AND user_id=$2", [req.params.id, req.uid]);
   res.json({ ok: true });
 }));
 
