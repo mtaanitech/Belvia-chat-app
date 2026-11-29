@@ -48,7 +48,7 @@ app.put("/api/singles/photo", need, wrap(async (req, res) => {
   if (!m || p.length > 90000) return bad(res, "Please choose a smaller picture.");
   const buf = Buffer.from(m[1], "base64");
   if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) return bad(res, "That is not a JPEG picture.");
-  const r = await db.query("UPDATE singles SET photo=$2, photo_review=true, updated_at=now() WHERE user_id=$1 RETURNING user_id", [req.uid, p]);
+  const r = await db.query("UPDATE singles SET photo=$2, photo_review=false, updated_at=now() WHERE user_id=$1 RETURNING user_id", [req.uid, p]);
   if (!r.rowCount) return bad(res, "Create your Singles profile first.", 404);
   res.json({ ok: true });
 }));
