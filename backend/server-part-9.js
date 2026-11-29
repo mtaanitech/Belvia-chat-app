@@ -310,6 +310,7 @@ async function punish(uid, reason, postId) {
 }
 async function moderatePosts() {
   const rows = (await db.query("SELECT id, user_id, body, image, created_at FROM posts WHERE NOT checked AND NOT removed AND created_at > now() - interval '2 hours' AND created_at < now() - interval '15 seconds' ORDER BY id LIMIT 50")).rows;
+  if (rows.length) console.log("Moderation: checking", rows.length, "post(s):", rows.map((r) => r.id + (hasBadWords(r.body) ? " (blocked word found)" : "")).join(", "));
   for (const p of rows) {
     try {
       if (hasBadWords(p.body)) { console.log("Moderation: removed post", p.id, "for blocked words"); await db.query("UPDATE posts SET removed=true, checked=true, flagged='words' WHERE id=$1", [p.id]); await punish(p.user_id, "A post had words that are not allowed on Orivoclass.", p.id); continue; }
