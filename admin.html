@@ -89,7 +89,7 @@ let KEY = "";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fd = (x) => (x ? new Date(x).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
-const TABS = [["countries", "Countries"], ["reports", "Reports"], ["appeals", "Appeals"], ["accounts", "Accounts"], ["posts", "Posts"], ["photos", "Singles photos"], ["plans", "Boost plans"], ["ai", "AI check"]];
+const TABS = [["countries", "Countries"], ["reports", "Reports"], ["appeals", "Appeals"], ["accounts", "Accounts"], ["posts", "Reported posts"], ["photos", "Reported photos"], ["plans", "Boost plans"], ["ai", "AI check"]];
 let TAB = "reports", DATA = {};
 
 async function call(path, method, body) {
@@ -209,8 +209,8 @@ function viewAppeals() {
 // ---------- Posts ----------
 function viewPosts() {
   const list = DATA.posts || [];
-  let h = head("Posts", "The 30 latest posts. Open a post to see its picture, or remove it.");
-  if (!list.length) return h + emptyBox("No posts yet.");
+  let h = head("Reported posts", "Only posts that someone reported. Open a post to see its picture, or remove it.");
+  if (!list.length) return h + emptyBox("No reported posts right now.");
   h += '<div class="grid">' + list.map((x) => `
     <div class="box" data-p="${x.id}">
       <div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(x.name)}</h3><span class="muted">${fd(x.created_at)} · post #${x.id}</span></div>
@@ -224,8 +224,8 @@ function viewPosts() {
 // ---------- Singles photos ----------
 function viewPhotos() {
   const list = DATA.photos || [];
-  let h = head("Singles photos", "New profile photos waiting for a check.");
-  if (!list.length) return h + emptyBox("No photos to check.");
+  let h = head("Reported photos", "Singles profile photos of people who were reported. Photos go live as soon as they are uploaded.");
+  if (!list.length) return h + emptyBox("No reported photos right now.");
   h += '<div class="grid">' + list.map((x) => `
     <div class="box" data-p="${x.user_id}">
       <img class="thumb" alt="" src="${esc(x.photo)}">
