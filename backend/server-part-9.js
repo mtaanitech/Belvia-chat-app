@@ -295,6 +295,7 @@ function hasBadWords(text) {
 // A restriction is one event with its reason: the person can appeal it from Account status.
 async function punish(uid, reason, postId) {
   await db.query("INSERT INTO notifications(user_id,actor_id,kind,post_id) VALUES($1,$1,'moderation',$2)", [uid, postId || null]);
+  notify(uid, "moderation", { title: "Account review", body: "Something you posted was removed. Open Orivoclass to see why and appeal.", tag: "mod" + uid, type: "moderation" }).catch(() => {});
   await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty,post_id) VALUES($1,'restriction',$2,now()+interval '24 hours',15,$3)", [uid, reason, postId || null]);
   await db.query("UPDATE users SET trust_score=GREATEST(0, COALESCE(trust_score,100)-15), trust_updated_at=now() WHERE id=$1", [uid]);
   // 10 restrictions in 2 days: 24 hours without posting, chatting, liking or commenting
