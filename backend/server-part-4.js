@@ -55,11 +55,14 @@ app.post("/api/notices/:id/seen", need, wrap(async (req, res) => {
   await db.query("UPDATE sanctions SET seen=true WHERE id=$1 AND user_id=$2", [req.params.id, req.uid]);
   res.json({ ok: true });
 }));
+// The answers a person can choose from. The server accepts only these.
+const APPEAL_CHOICES = ["It was a mistake, the content is fine", "Someone else used my account or phone", "It was a joke, a quote, or art", "It was a medical or educational picture", "Another reason"];
 app.post("/api/appeal", need, wrap(async (req, res) => {
+  const choice = String(req.body.choice || "");
   const text = String(req.body.text || "").trim().slice(0, 500);
   if (!/^\d+$/.test(String(req.body.sanction_id || ""))) return bad(res, "Invalid request.");
-  if (!text) return bad(res, "Please write why you are appealing.");
-  const r = await db.query("UPDATE sanctions SET appeal_status='pending', appeal_text=$3, appealed_at=now() WHERE id=$1 AND user_id=$2 AND kind<>'warning' AND appeal_status IS NULL RETURNING id", [req.body.sanction_id, req.uid, text]);
+  if (!APPEAL_CHOICES.includes(choice)) return bad(res, "Choose the answer that fits your case.");
+  const r = await db.query("UPDATE sanctions SET appeal_status='pending', appeal_choice=$4, appeal_text=$3, appealed_at=now() WHERE id=$1 AND user_id=$2 AND kind<>'warning' AND appeal_status IS NULL RETURNING id", [req.body.sanction_id, req.uid, text, choice]);
   if (!r.rowCount) return bad(res, "This cannot be appealed, or you already appealed.", 409);
   res.json({ ok: true });
 }));
@@ -135,13 +138,16 @@ app.get("/api/admin/appeals", adminLimit, adminOnly, wrap(async (req, res) => {
 app.post("/api/admin/appeals/:id", adminLimit, adminOnly, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return bad(res, "Invalid id.");
   if (req.body.decision === "reject") {
-    const r = await db.query("UPDATE sanctions SET appeal_status='rejected' WHERE id=$1 AND appeal_status='pending' RETURNING id", [req.params.id]);
+    const r = await db.query("UPDATE sanctions SET appeal_status='rejected' WHERE id=$1 AND appeal_status='pending' RETURNING id, user_id", [req.params.id]);
     if (!r.rowCount) return bad(res, "Appeal not found.", 404);
+    notify(r.rows[0].user_id, "moderation", { title: "Account review", body: "Your appeal was reviewed. The decision stays.", tag: "modappeal", type: "moderation" }).catch(() => {});
     return res.json({ ok: true });
   }
   const s = (await db.query("UPDATE sanctions SET appeal_status='accepted' WHERE id=$1 AND appeal_status='pending' RETURNING *", [req.params.id])).rows[0];
   if (!s) return bad(res, "Appeal not found.", 404);
   await db.query("UPDATE users SET trust_score=LEAST(100, trust_score+$2), trust_updated_at=now() WHERE id=$1", [s.user_id, s.penalty]);
+  if (s.post_id) await db.query("UPDATE posts SET removed=false, checked=true, flagged=NULL WHERE id=$1", [s.post_id]); // the post comes back
+  notify(s.user_id, "moderation", { title: "Account review", body: "Your appeal was accepted. Your post is back.", tag: "modappeal", type: "moderation" }).catch(() => {});
   await recompute(s.user_id);
   await db.query("DELETE FROM blocked_phones WHERE until IS NULL AND phone=(SELECT phone FROM users WHERE id=$1) AND NOT (SELECT banned FROM users WHERE id=$1)", [s.user_id]);
   res.json({ ok: true });
@@ -183,7 +189,7 @@ setInterval(() => db.query("DELETE FROM statuses WHERE created_at < now() - inte
 async function notify(uid, kind, payload) {
   if (!webpush) return;
   try {
-    const col = { msg: "n_msg", status: "n_status", views: "n_views", calls: "n_calls", like: "n_like", comment: "n_comment", tag: "n_tag", follow: "n_follow" }[kind];
+    const col = { msg: "n_msg", status: "n_status", views: "n_views", calls: "n_calls", like: "n_like", comment: "n_comment", tag: "n_tag", follow: "n_follow", moderation: "n_moderation" }[kind];
     const u = (await db.query(`SELECT ${col} AS enabled FROM users WHERE id=$1`, [uid])).rows[0];
     if (!u || !u.enabled) return;
     const subs = (await db.query("SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id=$1", [uid])).rows;
