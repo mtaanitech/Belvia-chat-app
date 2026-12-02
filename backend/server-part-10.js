@@ -321,7 +321,8 @@ app.post("/api/posts/:id/repost", need, postLimit, wrap(async (req, res) => {
   const o = (await db.query("SELECT audience FROM posts WHERE id=$1", [p.id])).rows[0];
   if (!o || o.audience !== "public") return bad(res, "Only public posts can be reposted.", 403);
   if ((await db.query("SELECT 1 FROM posts WHERE user_id=$1 AND repost_of=$2 AND NOT removed", [req.uid, p.id])).rowCount) return res.json({ ok: true, already: true });
-  await db.query("INSERT INTO posts(user_id,body,audience,repost_of) VALUES($1,'','public',$2)", [req.uid, p.id]);
+  const note = String(req.body.body || "").trim().slice(0, 500); // an optional note the reposter writes
+  await db.query("INSERT INTO posts(user_id,body,audience,repost_of) VALUES($1,$2,'public',$3)", [req.uid, note, p.id]);
   res.json({ ok: true });
 }));
 // ---- Status: who can see my status (everyone who saved me, all except some, or only some) ----
@@ -1031,4 +1032,26 @@ async function birthdayReminders() {
   }
 }
 setInterval(() => birthdayReminders().catch(() => {}), 3600000);
+// ---- Video: stored on OUR media server (the VPS). Render only gives short-lived permission to upload and to watch. ----
+const MEDIA_BASE = (process.env.MEDIA_BASE || "").replace(/\/$/, "");
+const MEDIA_SECRET = process.env.MEDIA_SECRET || "";
+const mediaSign = (msg) => require("crypto").createHmac("sha256", MEDIA_SECRET).update(msg).digest("hex");
+const videoLimit = rateLimit({ windowMs: 60 * 60000, max: 10, keyGenerator: (req) => String(req.uid) });
+// The phone asks for a permission to upload one video (valid 10 minutes).
+app.post("/api/video/upload-url", need, videoLimit, wrap(async (req, res) => {
+  if (!MEDIA_BASE || MEDIA_SECRET.length < 32) return bad(res, "Video is not set up yet.", 503);
+  if (await onRest(req.uid) || await isRestricted(req.uid)) return bad(res, "Your account cannot post for now.", 403);
+  const id = require("crypto").randomBytes(16).toString("hex");
+  const exp = Math.floor(Date.now() / 1000) + 600;
+  const sig = mediaSign("up|" + id + "|" + exp);
+  res.json({ id, url: MEDIA_BASE + "/upload?id=" + id + "&exp=" + exp + "&sig=" + sig });
+}));
+// A link to watch a video for 2 hours. Added to posts as they are shown.
+function videoLink(id) {
+  if (!id || !MEDIA_BASE || MEDIA_SECRET.length < 32) return null;
+  const exp = Math.floor(Date.now() / 1000) + 7200;
+  return MEDIA_BASE + "/v/" + id + ".mp4?exp=" + exp + "&sig=" + mediaSign("view|" + id + "|" + exp);
+}
+// Adds a playable link to posts that have a video (the link expires; the app asks again when it needs one).
+function addVideo(rows) { return rows.map((r) => (r.video_id ? { ...r, video_url: videoLink(r.video_id) } : r)); }
 // END OF PART 10
