@@ -11,7 +11,7 @@ const jpegOk = (p, max) => {
   return b.length > 100 && b[0] === 0xff && b[1] === 0xd8;
 };
 const REACTIONS = ["❤️", "😂", "😭", "🥰", "😮", "👍", "🔥"];
-const POST_COLS = `p.id, p.user_id, u.name, p.body, p.audience, (p.image IS NOT NULL) AS has_image, p.created_at, p.repost_of, (u.verified_until > now() AND (u.verified_from IS NULL OR u.verified_from <= now())) AS verified,
+const POST_COLS = `p.id, p.user_id, u.name, p.body, p.audience, p.video_id, (p.image IS NOT NULL) AS has_image, p.created_at, p.repost_of, (u.verified_until > now() AND (u.verified_from IS NULL OR u.verified_from <= now())) AS verified,
   (SELECT json_build_object('id', o.id, 'user_id', o.user_id, 'name', ou.name, 'body', o.body, 'has_image', (o.image IS NOT NULL)) FROM posts o JOIN users ou ON ou.id=o.user_id
      WHERE o.id=p.repost_of AND NOT o.removed AND (o.audience='public' OR o.user_id=$1 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=o.user_id))) AS original,
   (SELECT count(*)::int FROM post_likes l WHERE l.post_id=p.id) AS likes,
@@ -37,10 +37,11 @@ app.post("/api/posts", need, postLimit, wrap(async (req, res) => {
   const body = String(req.body.body || "").trim().slice(0, 500);
   const image = req.body.image || null;
   if (image && !jpegOk(image, 160000)) return bad(res, "Please choose a smaller picture.");
-  if (!body && !image) return bad(res, "Write something or add a photo first.");
   const n = (await db.query("SELECT count(*)::int AS n FROM posts WHERE user_id=$1 AND created_at > now() - interval '24 hours'", [req.uid])).rows[0].n;
   if (n >= POST_LIMIT) return bad(res, "You have reached today's limit of " + POST_LIMIT + " posts. Try again tomorrow.", 429);
-  const r = await db.query("INSERT INTO posts(user_id,body,image,audience) VALUES($1,$2,$3,$4) RETURNING id", [req.uid, body, image, req.body.audience === "followers" ? "followers" : "public"]);
+  const videoId = /^[a-f0-9]{32}$/.test(String(req.body.video_id || "")) ? req.body.video_id : null;
+  if (!body && !image && !videoId) return bad(res, "Write something, add a photo, or add a video first.");
+  const r = await db.query("INSERT INTO posts(user_id,body,image,audience,video_id) VALUES($1,$2,$3,$4,$5) RETURNING id", [req.uid, body, image, req.body.audience === "followers" ? "followers" : "public", videoId]);
   res.json({ id: r.rows[0].id });
 }));
 
@@ -68,7 +69,7 @@ app.get("/api/feed", need, wrap(async (req, res) => {
     const r = await db.query(`SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id
       WHERE ${POST_OK} AND (p.user_id=$1 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=p.user_id))
       ORDER BY (p.user_id=$1) ASC, p.id DESC LIMIT 15 OFFSET $2`, [req.uid, off]);
-    return res.json({ posts: r.rows });
+    return res.json({ posts: addVideo(r.rows) });
   }
   // For you: a mix of the strongest posts (of today and of the days before) and the newest ones.
   // Posts set to Followers only appear here for the people who follow the author (POST_OK checks that).
@@ -99,7 +100,7 @@ app.get("/api/feed", need, wrap(async (req, res) => {
     const more = await db.query(`${base} ORDER BY random() LIMIT 40`, [req.uid]);
     for (const x of more.rows) add(x);
   }
-  res.json({ posts: list.slice(off, off + 15) });
+  res.json({ posts: addVideo(list.slice(off, off + 15)) });
 }));
 
 app.get("/api/users/:id/posts", need, wrap(async (req, res) => {
@@ -108,7 +109,7 @@ app.get("/api/users/:id/posts", need, wrap(async (req, res) => {
   const r = await db.query(
     `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id
      WHERE ${POST_OK} AND p.user_id=$3 AND ($2::bigint IS NULL OR p.id < $2::bigint) ORDER BY p.id DESC LIMIT 15`, [req.uid, before, req.params.id.toLowerCase()]);
-  res.json({ posts: r.rows });
+  res.json({ posts: addVideo(r.rows) });
 }));
 
 app.get("/api/posts/:id/image", need, wrap(async (req, res) => {
