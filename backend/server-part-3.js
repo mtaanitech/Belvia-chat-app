@@ -44,6 +44,8 @@ app.post("/api/messages", need, wrap(async (req, res) => {
   // A restriction stops posting only. Chats, including View Once, keep working.
   const ok = await db.query("SELECT 1 FROM users WHERE id=$1", [req.body.to]);
   if (!ok.rowCount) return bad(res, "Recipient not found.", 404);
+  const dupM = await db.query("SELECT 1 FROM messages WHERE from_id=$1 AND to_id=$2 AND body=$3 AND created_at > now() - interval '3 seconds' LIMIT 1", [req.uid, req.body.to, body]);
+  if (dupM.rowCount) return res.json({ ok: true, duplicate: true }); // a double tap sends once
   const gate = await requestGate(req.uid, req.body.to);
   if (gate) return bad(res, gate, 403);
   const bl = (await db.query("SELECT blocker FROM blocks WHERE (blocker=$1 AND blocked=$2) OR (blocker=$2 AND blocked=$1)", [req.uid, req.body.to])).rows;
