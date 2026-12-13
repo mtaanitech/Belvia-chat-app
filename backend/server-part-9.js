@@ -199,7 +199,12 @@ app.post("/api/follow/:uid", need, socialLimit, wrap(async (req, res) => {
 }));
 app.delete("/api/follow/:uid", need, socialLimit, wrap(async (req, res) => {
   if (!isId(req.params.uid)) return bad(res, "Invalid id.");
-  await db.query("DELETE FROM follows WHERE follower=$1 AND followee=$2", [req.uid, req.params.uid.toLowerCase()]);
+  const t = req.params.uid.toLowerCase();
+  // Friends are two people who follow each other. Unfollowing a friend ends the friendship completely:
+  // they are removed from your followers too, so nothing stays behind.
+  const wasFriend = (await db.query("SELECT 1 FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 AND a.followee=$2", [req.uid, t])).rowCount > 0;
+  await db.query("DELETE FROM follows WHERE follower=$1 AND followee=$2", [req.uid, t]);
+  if (wasFriend) await db.query("DELETE FROM follows WHERE follower=$1 AND followee=$2", [t, req.uid]);
   await db.query("DELETE FROM follow_requests WHERE follower=$1 AND followee=$2", [req.uid, req.params.uid.toLowerCase()]);
   res.json({ ok: true });
 }));
