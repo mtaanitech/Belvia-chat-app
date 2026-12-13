@@ -1054,4 +1054,25 @@ function videoLink(id) {
 }
 // Adds a playable link to posts that have a video (the link expires; the app asks again when it needs one).
 function addVideo(rows) { return rows.map((r) => (r.video_id ? { ...r, video_url: videoLink(r.video_id) } : r)); }
+
+// ---- Partners (a separate project, in its own repository). Each person has a referral code; a verified join is reported once. ----
+const PARTNERS_URL = (process.env.PARTNERS_URL || "").replace(/\/$/, "");
+const PARTNERS_SECRET = process.env.PARTNERS_SECRET || "";
+function referralCode(uid) { return String(uid).replace(/-/g, "").slice(0, 8); }
+function partnerJoin(code, uid) {
+  if (!PARTNERS_URL || PARTNERS_SECRET.length < 16 || !/^[a-f0-9]{8}$/.test(String(code || ""))) return;
+  const uidHash = require("crypto").createHmac("sha256", PARTNERS_SECRET).update(String(uid)).digest("hex");
+  fetch(PARTNERS_URL + "/api/events/join", { method: "POST", headers: { "Content-Type": "application/json", "x-partners-secret": PARTNERS_SECRET }, body: JSON.stringify({ code, uid_hash: uidHash }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+}
+// The person's own referral link, for sharing.
+app.get("/api/me/referral", need, wrap(async (req, res) => {
+  const code = referralCode(req.uid);
+  res.json({ code, link: (process.env.APP_URL || "https://orivoclass.onrender.com").replace(/\/$/, "") + "/?ref=" + code });
+}));
+// Friends: people you follow who also follow you.
+app.get("/api/friends", need, wrap(async (req, res) => {
+  const r = await db.query(`SELECT u.id, u.name FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower
+    JOIN users u ON u.id=a.followee WHERE a.follower=$1 AND NOT u.banned ORDER BY u.name LIMIT 500`, [req.uid]);
+  res.json({ friends: r.rows });
+}));
 // END OF PART 10
