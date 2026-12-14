@@ -772,7 +772,7 @@ app.get("/api/communities", need, wrap(async (req, res) => {
 app.post("/api/communities", need, wrap(async (req, res) => {
   const name = String(req.body.name || "").trim().slice(0, 60);
   const about = String(req.body.about || "").trim().slice(0, 300);
-  if (name.length < 3) return bad(res, "Give the group a name (at least 3 letters).");
+  if (name.length < 3) return bad(res, "Give the community a name (at least 3 letters).");
   const mode = req.body.join_mode === "request" ? "request" : "direct";
   const c = (await db.query("INSERT INTO communities(owner,name,about,is_public,join_mode,members_count) VALUES($1,$2,$3,$4,$5,1) RETURNING id", [req.uid, name, about, req.body.is_public !== false, mode])).rows[0];
   await db.query("INSERT INTO community_members(community_id,user_id,role) VALUES($1,$2,'admin')", [c.id, req.uid]);
@@ -780,17 +780,17 @@ app.post("/api/communities", need, wrap(async (req, res) => {
 }));
 app.get("/api/communities/:id", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), c = cid && (await commFind(cid));
-  if (!c) return bad(res, "Group not found.", 404);
+  if (!c) return bad(res, "Community not found.", 404);
   const m = await commRole(cid, req.uid);
-  if (!c.is_public && !m) return bad(res, "Group not found.", 404);
+  if (!c.is_public && !m) return bad(res, "Community not found.", 404);
   const rq = (await db.query("SELECT 1 FROM community_requests WHERE community_id=$1 AND user_id=$2", [cid, req.uid])).rowCount > 0;
   res.json({ community: c, me: m ? { role: m.role, muted: !!m.muted } : null, requested: rq });
 }));
 app.post("/api/communities/:id/join", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), c = cid && (await commFind(cid));
-  if (!c) return bad(res, "Group not found.", 404);
+  if (!c) return bad(res, "Community not found.", 404);
   if (await commRole(cid, req.uid)) return res.json({ ok: true, joined: true });
-  if (!c.is_public && c.join_mode !== "request") return bad(res, "This group is private.", 403);
+  if (!c.is_public && c.join_mode !== "request") return bad(res, "This community is private.", 403);
   if (c.join_mode === "request") {
     await db.query("INSERT INTO community_requests(community_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [cid, req.uid]);
     return res.json({ ok: true, requested: true });
@@ -801,8 +801,8 @@ app.post("/api/communities/:id/join", need, wrap(async (req, res) => {
 }));
 app.post("/api/communities/:id/leave", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), c = cid && (await commFind(cid));
-  if (!c) return bad(res, "Group not found.", 404);
-  if (c.owner === req.uid) return bad(res, "The admin cannot leave their own group.");
+  if (!c) return bad(res, "Community not found.", 404);
+  if (c.owner === req.uid) return bad(res, "The admin cannot leave their own community.");
   await db.query("DELETE FROM community_members WHERE community_id=$1 AND user_id=$2", [cid, req.uid]);
   await db.query("UPDATE communities SET members_count=(SELECT count(*) FROM community_members WHERE community_id=$1) WHERE id=$1", [cid]);
   res.json({ ok: true });
@@ -825,8 +825,8 @@ app.post("/api/communities/:id/requests/:uid/:act", need, wrap(async (req, res) 
 }));
 app.get("/api/communities/:id/posts", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), c = cid && (await commFind(cid));
-  if (!c) return bad(res, "Group not found.", 404);
-  if (!c.is_public && !(await commRole(cid, req.uid))) return bad(res, "Group not found.", 404);
+  if (!c) return bad(res, "Community not found.", 404);
+  if (!c.is_public && !(await commRole(cid, req.uid))) return bad(res, "Community not found.", 404);
   const off = Math.max(0, Number(req.query.offset) || 0);
   const r = await db.query(`SELECT p.id, p.body, p.created_at, p.edited, u.id AS user_id, u.name,
       (SELECT count(*)::int FROM community_likes l WHERE l.post_id=p.id) AS likes,
@@ -839,7 +839,7 @@ app.get("/api/communities/:id/posts", need, wrap(async (req, res) => {
 }));
 app.post("/api/communities/:id/posts", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), m = cid && (await commRole(cid, req.uid));
-  if (!m) return bad(res, "Join the group first.", 403);
+  if (!m) return bad(res, "Join the community first.", 403);
   if (m.muted) return bad(res, "You are muted in this group.", 403);
   const body = String(req.body.body || "").trim().slice(0, 1000);
   if (!body) return bad(res, "Write something first.");
@@ -848,7 +848,7 @@ app.post("/api/communities/:id/posts", need, wrap(async (req, res) => {
 }));
 app.post("/api/communities/:id/posts/:pid/like", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), pid = cnum(req.params.pid), m = cid && (await commRole(cid, req.uid));
-  if (!m) return bad(res, "Join the group first.", 403);
+  if (!m) return bad(res, "Join the community first.", 403);
   const on = req.body.on !== false;
   if (on) await db.query("INSERT INTO community_likes(post_id,user_id) SELECT id, $2 FROM community_posts WHERE id=$1 AND community_id=$3 ON CONFLICT DO NOTHING", [pid, req.uid, cid]);
   else await db.query("DELETE FROM community_likes WHERE post_id=$1 AND user_id=$2", [pid, req.uid]);
@@ -865,14 +865,14 @@ app.post("/api/communities/:id/posts/:pid/remove", need, wrap(async (req, res) =
 }));
 app.get("/api/communities/:id/posts/:pid/comments", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), pid = cnum(req.params.pid), c = cid && (await commFind(cid));
-  if (!c) return bad(res, "Group not found.", 404);
-  if (!c.is_public && !(await commRole(cid, req.uid))) return bad(res, "Group not found.", 404);
+  if (!c) return bad(res, "Community not found.", 404);
+  if (!c.is_public && !(await commRole(cid, req.uid))) return bad(res, "Community not found.", 404);
   const r = await db.query("SELECT cm.id, cm.body, cm.created_at, u.id AS user_id, u.name FROM community_comments cm JOIN users u ON u.id=cm.user_id WHERE cm.post_id=$1 AND NOT cm.removed ORDER BY cm.id ASC LIMIT 200", [pid]);
   res.json({ comments: r.rows });
 }));
 app.post("/api/communities/:id/posts/:pid/comments", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), pid = cnum(req.params.pid), m = cid && (await commRole(cid, req.uid));
-  if (!m) return bad(res, "Join the group first.", 403);
+  if (!m) return bad(res, "Join the community first.", 403);
   if (m.muted) return bad(res, "You are muted in this group.", 403);
   const body = String(req.body.body || "").trim().slice(0, 300);
   if (!body) return bad(res, "Write a comment first.");
@@ -889,7 +889,7 @@ async function canRemoveAuthor(cid, actor, authorId) {
 // ---- Members and roles ----
 app.get("/api/communities/:id/members", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), m = cid && (await commRole(cid, req.uid));
-  if (!m) return bad(res, "Join the group first.", 403);
+  if (!m) return bad(res, "Join the community first.", 403);
   const r = await db.query(`SELECT u.id, u.name, cm.role, cm.muted FROM community_members cm JOIN users u ON u.id=cm.user_id
     WHERE cm.community_id=$1 ORDER BY CASE cm.role WHEN 'admin' THEN 0 WHEN 'coadmin' THEN 1 WHEN 'mod' THEN 2 ELSE 3 END, u.name LIMIT 500`, [cid]);
   res.json({ members: r.rows, me: { role: m.role, muted: !!m.muted, id: req.uid } });
@@ -918,7 +918,7 @@ app.post("/api/communities/:id/members/:uid/:act", need, wrap(async (req, res) =
 // ---- Reports: members report a post; the admin and moderators decide ----
 app.post("/api/communities/:id/posts/:pid/report", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), pid = cnum(req.params.pid), m = cid && (await commRole(cid, req.uid));
-  if (!m) return bad(res, "Join the group first.", 403);
+  if (!m) return bad(res, "Join the community first.", 403);
   const reason = String(req.body.reason || "Other").slice(0, 120);
   const ok = (await db.query("SELECT 1 FROM community_posts WHERE id=$1 AND community_id=$2 AND NOT removed", [pid, cid])).rowCount;
   if (!ok) return bad(res, "This post is no longer available.", 404);
@@ -954,9 +954,9 @@ app.get("/api/communities-suggest", need, wrap(async (req, res) => {
 // Group settings: the admin and co-admins change the name, about, privacy, how people join, and the group photo.
 app.post("/api/communities/:id/settings", need, wrap(async (req, res) => {
   const cid = cnum(req.params.id), m = cid && (await commRole(cid, req.uid));
-  if (!m || RANK[m.role] < 2) return bad(res, "Only the admin or a co-admin can change the group.", 403);
+  if (!m || RANK[m.role] < 2) return bad(res, "Only the admin or a co-admin can change the community.", 403);
   const name = req.body.name != null ? String(req.body.name).trim().slice(0, 60) : null;
-  if (name !== null && name.length < 3) return bad(res, "Give the group a name (at least 3 letters).");
+  if (name !== null && name.length < 3) return bad(res, "Give the community a name (at least 3 letters).");
   const about = req.body.about != null ? String(req.body.about).trim().slice(0, 300) : null;
   const pub = typeof req.body.is_public === "boolean" ? req.body.is_public : null;
   const mode = req.body.join_mode === "request" ? "request" : (req.body.join_mode === "direct" ? "direct" : null);
@@ -1074,5 +1074,13 @@ app.get("/api/friends", need, wrap(async (req, res) => {
   const r = await db.query(`SELECT u.id, u.name FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower
     JOIN users u ON u.id=a.followee WHERE a.follower=$1 AND NOT u.banned ORDER BY u.name LIMIT 500`, [req.uid]);
   res.json({ friends: r.rows });
+}));
+// The owner can delete the whole group (its posts go with it for everyone).
+app.post("/api/communities/:id/delete", need, wrap(async (req, res) => {
+  const cid = cnum(req.params.id), c = cid && (await commFind(cid));
+  if (!c) return bad(res, "Community not found.", 404);
+  if (c.owner !== req.uid) return bad(res, "Only the owner can delete the community.", 403);
+  await db.query("UPDATE communities SET removed=true WHERE id=$1", [cid]);
+  res.json({ ok: true });
 }));
 // END OF PART 10
