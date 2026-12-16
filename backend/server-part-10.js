@@ -1103,6 +1103,12 @@ const botAuth = wrap(async (req, res, next) => {
 });
 function validWebhook(u) { return !u || /^https:\/\/[^\s]{4,400}$/.test(String(u)); }
 
+// Find a bot by name (any signed-in person can search the active bots).
+app.get("/api/bots/public", need, wrap(async (req, res) => {
+  const q = String(req.query.q || "").trim().slice(0, 40).replace(/[%_\\]/g, "\\$&");
+  const r = await db.query("SELECT id, name, about FROM bots WHERE active AND NOT removed AND name ILIKE $1 ORDER BY id DESC LIMIT 50", [q ? "%" + q + "%" : "%"]);
+  res.json({ bots: r.rows });
+}));
 // The owner makes a bot. The token is shown ONCE; only its fingerprint is kept.
 app.post("/api/bots", need, wrap(async (req, res) => {
   const name = String(req.body.name || "").trim().slice(0, 40), about = String(req.body.about || "").trim().slice(0, 200);
