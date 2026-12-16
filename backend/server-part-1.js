@@ -232,14 +232,16 @@ async function sendViaTalks(to, text) {
   if (process.env.TALKS_SENDER) payload.from = process.env.TALKS_SENDER;
   const r = await fetch("https://api.talks.africa/v1/sms/send", {
     method: "POST",
-    headers: { Authorization: "Bearer " + process.env.TALKS_API_KEY, "Content-Type": "application/json" },
+    headers: { Authorization: "Bearer " + process.env.TALKS_API_KEY, "Content-Type": "application/json", Accept: "application/json", "User-Agent": "Orivoclass/1.0 (+https://orivoclass.onrender.com)" },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(12000),
   });
   const raw = await r.text();
   if (!r.ok) {
     console.log("Talks error", r.status, raw.slice(0, 400)); // the real reason from talks, shown in Logs
-    throw new Error("Talks " + r.status + ": " + (raw.slice(0, 160) || "request failed"));
+    // A web-security page (HTML) means talks blocked the request itself, not the message.
+    if (raw.trim().startsWith("<")) throw new Error("The SMS service is blocking our server right now. Please try again later.");
+    throw new Error("SMS service error " + r.status + ". Please try again later.");
   }
   try { return JSON.parse(raw); } catch (e) { return { ok: true }; }
 }
