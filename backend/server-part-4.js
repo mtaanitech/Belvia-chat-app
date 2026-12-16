@@ -140,14 +140,14 @@ app.post("/api/admin/appeals/:id", adminLimit, adminOnly, wrap(async (req, res) 
   if (req.body.decision === "reject") {
     const r = await db.query("UPDATE sanctions SET appeal_status='rejected' WHERE id=$1 AND appeal_status='pending' RETURNING id, user_id", [req.params.id]);
     if (!r.rowCount) return bad(res, "Appeal not found.", 404);
-    notify(r.rows[0].user_id, "moderation", { title: "Account review", body: "Your appeal was reviewed. The decision stays.", tag: "modappeal", type: "moderation" }).catch(() => {});
+    notify(r.rows[0].user_id, "moderation", { title: "Orivoclass updates", body: "Your appeal was reviewed. The decision stays.", tag: "modappeal", type: "moderation" }).catch(() => {});
     return res.json({ ok: true });
   }
   const s = (await db.query("UPDATE sanctions SET appeal_status='accepted' WHERE id=$1 AND appeal_status='pending' RETURNING *", [req.params.id])).rows[0];
   if (!s) return bad(res, "Appeal not found.", 404);
   await db.query("UPDATE users SET trust_score=LEAST(100, trust_score+$2), trust_updated_at=now() WHERE id=$1", [s.user_id, s.penalty]);
   if (s.post_id) await db.query("UPDATE posts SET removed=false, checked=true, flagged=NULL WHERE id=$1", [s.post_id]); // the post comes back
-  notify(s.user_id, "moderation", { title: "Account review", body: "Your appeal was accepted. Your post is back.", tag: "modappeal", type: "moderation" }).catch(() => {});
+  notify(s.user_id, "moderation", { title: "Orivoclass updates", body: "Your appeal was accepted. Your post is back.", tag: "modappeal", type: "moderation" }).catch(() => {});
   await recompute(s.user_id);
   await db.query("DELETE FROM blocked_phones WHERE until IS NULL AND phone=(SELECT phone FROM users WHERE id=$1) AND NOT (SELECT banned FROM users WHERE id=$1)", [s.user_id]);
   res.json({ ok: true });
