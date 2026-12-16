@@ -234,7 +234,7 @@ async function sendViaTalks(to, text) {
     method: "POST",
     headers: { Authorization: "Bearer " + process.env.TALKS_API_KEY, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(12000),
   });
   const raw = await r.text();
   if (!r.ok) {
