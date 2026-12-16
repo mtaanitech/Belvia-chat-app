@@ -113,7 +113,12 @@ app.delete("/api/blocks/:id", need, wrap(async (req, res) => {
   await db.query("DELETE FROM blocks WHERE blocker=$1 AND blocked=$2", [req.uid, req.params.id]);
   res.json({ ok: true });
 }));
-const REASONS = ["Spam", "Harassment or insults", "Unsolicited nudes", "Scam or fake links", "Other"];
+const REASONS = ["Spam", "Harassment or insults", "Unsolicited nudes", "Scam or fake links", "Child safety (minors)", "Other"];
+// A report about minors is acted on at once: the content is hidden and the account is paused for review (see childSafetyAct).
+async function childSafetyAct(reportedId, postId) {
+  if (postId) await db.query("UPDATE posts SET removed=true, checked=true, flagged='child safety report' WHERE id=$1", [postId]);
+  await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty) VALUES($1,'rest','Account paused for review after a report about minors.', now() + interval '30 days', 0)", [reportedId]);
+}
 const reportLimit = rateLimit({ windowMs: 60 * 60000, max: 20 });
 app.post("/api/reports", need, reportLimit, wrap(async (req, res) => {
   const uid2 = req.body.user_id;
@@ -125,6 +130,7 @@ app.post("/api/reports", need, reportLimit, wrap(async (req, res) => {
     req.body.singles === true ? "SELECT id, body, created_at FROM singles_messages WHERE from_id=$1 AND to_id=$2 ORDER BY id DESC LIMIT 5" : "SELECT id, body, created_at FROM messages WHERE from_id=$1 AND to_id=$2 AND NOT view_once AND NOT del_to AND (expires_at IS NULL OR expires_at > now()) ORDER BY id DESC LIMIT 5",
     [uid2, req.uid]);
   await db.query("INSERT INTO reports(reporter,reported,reason,note,evidence) VALUES($1,$2,$3,$4,$5)", [req.uid, uid2, reason, note, JSON.stringify(m.rows)]);
+  if (reason === "Child safety (minors)") await childSafetyAct(uid2, null);
   res.json({ ok: true });
 }));
 
