@@ -261,6 +261,7 @@ app.post("/api/posts/:id/report", need, reportLimit, wrap(async (req, res) => {
   const reason = REASONS.includes(req.body.reason) ? req.body.reason : "Other";
   const note = "[Post #" + p.id + "] " + String(req.body.note || "").trim().slice(0, 450);
   await db.query("INSERT INTO reports(reporter,reported,reason,note,evidence) VALUES($1,$2,$3,$4,$5)", [req.uid, p.user_id, reason, note, JSON.stringify([{ post_id: p.id, body: p.body, has_image: p.has_image, created_at: p.created_at }])]);
+  if (reason === "Child safety (minors)") await childSafetyAct(p.user_id, p.id);
   res.json({ ok: true });
 }));
 
