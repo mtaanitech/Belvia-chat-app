@@ -1307,12 +1307,6 @@ app.get("/api/admin/sms-events", (req, res, next) => {
   const r = await db.query("SELECT id, event, message_id, recipient, status, created_at FROM sms_events ORDER BY id DESC LIMIT 100");
   res.json({ events: r.rows });
 }));
-// TEMPORARY: shows the address our server uses to call other services (for talks.africa). Needs the admin key: /debug/outbound-ip?key=YOUR_ADMIN_KEY
-app.get("/debug/outbound-ip", wrap(async (req, res) => {
-  if (!process.env.ADMIN_KEY || req.query.key !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
-  const r = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(10000) });
-  res.json(await r.json());
-}));
 // Keep-alive from inside the app: while the service is awake, it calls its own /health every 10 minutes.
 // (An outside monitor such as UptimeRobot is still needed, because a sleeping service cannot wake itself.)
 if (process.env.RENDER_EXTERNAL_URL) {
