@@ -763,10 +763,13 @@ async function commFind(cid) {
   return (await db.query("SELECT id, owner, name, about, is_public, join_mode, members_count, photo FROM communities WHERE id=$1 AND NOT removed", [cid])).rows[0] || null;
 }
 app.get("/api/communities", need, wrap(async (req, res) => {
+  // ?q= searches by name (the words you type, matched anywhere in the name)
+  const q = String(req.query.q || "").trim().slice(0, 60).replace(/[%_\\]/g, "\\$&");
+  const pattern = q ? "%" + q + "%" : "%";
   const r = await db.query(`SELECT c.id, c.name, c.about, c.is_public, c.join_mode, c.members_count, c.photo, m.role AS my_role
     FROM communities c LEFT JOIN community_members m ON m.community_id=c.id AND m.user_id=$1
-    WHERE NOT c.removed AND (c.is_public OR m.user_id IS NOT NULL)
-    ORDER BY (m.user_id IS NOT NULL) DESC, c.members_count DESC, c.id DESC LIMIT 100`, [req.uid]);
+    WHERE NOT c.removed AND (c.is_public OR m.user_id IS NOT NULL) AND c.name ILIKE $2
+    ORDER BY (m.user_id IS NOT NULL) DESC, c.members_count DESC, c.id DESC LIMIT 100`, [req.uid, pattern]);
   res.json({ communities: r.rows });
 }));
 app.post("/api/communities", need, wrap(async (req, res) => {
