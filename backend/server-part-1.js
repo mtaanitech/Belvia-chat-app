@@ -218,7 +218,20 @@ async function frostCheck(id) {
   } catch (e) { console.log("Frostwood status check failed:", e.message); }
 }
 // Frostwood sends the SMS when FROST_API_KEY is set. Endpoint: POST /sms (sender_id optional when the account has one approved sender).
+// Talks.africa: used first when TALKS_API_KEY is set (the shared Sender ID until ours is approved).
+async function sendViaTalks(to, text) {
+  const r = await fetch("https://api.talks.africa/v1/sms/send", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + process.env.TALKS_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ to, message: text, from: process.env.TALKS_SENDER || "Orivoclass", type: "transactional" }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Talks " + r.status + ": " + (j.message || j.error || "request failed"));
+  return j;
+}
 async function sendSms(to, text) {
+  if (process.env.TALKS_API_KEY) return sendViaTalks(to, text);
   if (process.env.MOBI_API_KEY && !process.env.FROST_API_KEY) return sendViaMobi(to, text); // Frostwood first when both are set
   if (process.env.FROST_API_KEY) {
     const local = to.startsWith("+254") ? "0" + to.slice(4) : to;
