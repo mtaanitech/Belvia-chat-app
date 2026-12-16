@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Business AI · Orivoclass developer docs</title>
+<style>
+  :root{color-scheme:light dark;--ink:#111827;--mu:#667085;--ln:#E4E7EC;--bg:#FFFFFF;--sf:#F2F4F7;--g1:#2BB673;--g2:#F5A623}
+  @media (prefers-color-scheme:dark){:root{--ink:#F2F4F7;--mu:#98A2B3;--ln:#344054;--bg:#101828;--sf:#1D2939}}
+  body{margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+  main{max-width:760px;margin:0 auto;padding:24px 18px 60px}
+  h1{font-size:28px;margin:0 0 6px}
+  h2{font-size:19px;margin:30px 0 8px;padding-left:12px;border-left:4px solid;border-image:linear-gradient(var(--g1),var(--g2)) 1}
+  p,li{font-size:16px}
+  code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+  pre{background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:12px;overflow-x:auto;white-space:pre-wrap}
+  .note{background:var(--sf);border:1px dashed #E8A33D;border-radius:12px;padding:12px 14px;color:var(--mu)}
+  .pill{display:inline-block;padding:2px 10px;border-radius:999px;background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff;font-size:13px;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+  <span class="pill">Business AI</span>
+  <h1>Developer docs</h1>
+  <p>A Business AI is a bot account on Orivoclass. People find it, write to it, and your server answers.</p>
+
+  <h2>Rules</h2>
+  <ul>
+    <li>Each person can have up to <b>3</b> Business AI.</li>
+    <li>Chats with a Business AI are <b>not encrypted</b>. Tell people this in your welcome message.</li>
+    <li>A chat starts only when the <b>person writes first</b>. Your server can only answer people who have written to it.</li>
+  </ul>
+
+  <h2>1. Make one</h2>
+  <p>In the app: <b>Me → Business AI → New</b>. Give it a name, a short description, and an optional webhook (must start with <code>https://</code>). After you create it, the <b>token</b> is shown <b>once</b>. Keep it safe: anyone with the token can answer as your Business AI.</p>
+
+  <h2>2. Two ways to receive messages</h2>
+  <p><b>A. Webhook (recommended).</b> Orivoclass sends a POST to your webhook each time someone writes:</p>
+<pre>{ "event": "message", "bot_id": 3, "message_id": 118,
+  "user_id": "uuid-of-the-person", "user_name": "Amina", "text": "Hi" }</pre>
+  <p>Your webhook's answer is not used. It only needs to return quickly. Reply with <code>/bot/api/send</code> below.</p>
+  <p><b>B. Polling.</b> Ask for new messages yourself with <code>GET /bot/api/updates</code>. Each message is returned <b>once</b>.</p>
+
+  <h2>3. Send a reply</h2>
+<pre>POST https://orivoclass.onrender.com/bot/api/send
+Authorization: Bot &lt;your token&gt;
+Content-Type: application/json
+
+{ "user_id": "uuid-of-the-person", "text": "Karibu! How can I help?" }</pre>
+  <p>Success: <code>{ "ok": true, "id": 119 }</code>. Errors: <code>401</code> (bad token), <code>403</code> (the person has not written first).</p>
+
+  <h2>4. Limits</h2>
+  <ul>
+    <li>The bot API allows <b>60 requests per minute</b> per Business AI.</li>
+    <li>Messages are up to <b>1000 characters</b>.</li>
+  </ul>
+
+  <h2>5. Example</h2>
+  <p>A small Node.js bot that answers every message (Node 22 or newer, no extra packages):</p>
+<pre>const BASE = process.env.BASE_URL || "https://orivoclass.onrender.com";
+const headers = { Authorization: "Bot " + process.env.ORIVO_TOKEN, "Content-Type": "application/json" };
+
+async function main() {
+  while (true) {
+    const j = await (await fetch(BASE + "/bot/api/updates", { headers })).json();
+    for (const u of j.updates || []) {
+      await fetch(BASE + "/bot/api/send", { method: "POST", headers,
+        body: JSON.stringify({ user_id: u.user_id, text: "Thanks, we got your message: " + u.text }) });
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+main();</pre>
+  <p><a class="pill" href="/example-bot.js" download style="text-decoration:none">Download example-bot.js</a></p>
+  <p class="note">Run it with <code>ORIVO_TOKEN=obt_xxx node example-bot.js</code>. Set <code>BASE_URL</code> if the API moves to another address later.</p>
+</main>
+</body>
+</html>
