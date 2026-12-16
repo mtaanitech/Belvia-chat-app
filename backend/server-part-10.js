@@ -1124,12 +1124,26 @@ async function ensureHelpBot() {
   await db.query("INSERT INTO bots(name,about,token_hash,builtin) SELECT 'Orivoclass Help', 'Ask about posts, status, friends, verification and the rules.', 'builtin-help', true WHERE NOT EXISTS (SELECT 1 FROM bots WHERE builtin)");
 }
 setTimeout(() => ensureHelpBot().catch((e) => console.log("Help bot:", e.message)), 3000);
+// An owner's Gemini key is kept encrypted (AES-256-GCM). Only its last 4 characters are ever shown.
+const BIZ_AI_DAILY = Number(process.env.BIZ_AI_DAILY_LIMIT) || 300; // replies per Business AI per day, when it uses OUR key
+function bizKeySecret() { return require("crypto").createHash("sha256").update(String(process.env.BOT_KEY_SECRET || process.env.JWT_SECRET || "orivoclass")).digest(); }
+function encryptBizKey(plain) {
+  const iv = require("crypto").randomBytes(12), c = require("crypto").createCipheriv("aes-256-gcm", bizKeySecret(), iv);
+  const data = Buffer.concat([c.update(String(plain), "utf8"), c.final()]), tag = c.getAuthTag();
+  return [iv, tag, data].map((b) => b.toString("base64")).join(":");
+}
+function decryptBizKey(enc) {
+  if (!enc) return null;
+  const [iv, tag, data] = String(enc).split(":").map((x) => Buffer.from(x, "base64"));
+  const d = require("crypto").createDecipheriv("aes-256-gcm", bizKeySecret(), iv); d.setAuthTag(tag);
+  return Buffer.concat([d.update(data), d.final()]).toString("utf8");
+}
 // The AI for a Business AI: it speaks only from the owner's information.
-async function bizAnswer(bot, history) {
+async function bizAnswer(bot, history, key) {
   const system = "You are the customer assistant for the business '" + bot.name + "'. Answer customers using ONLY the business information below. "
     + "If the answer is not in it, say politely that you will pass the question to the business, and do not guess prices or promises. Keep answers short, in the language the customer uses (Swahili or English).\n\nBusiness information:\n" + (bot.knowledge || "(none given yet)");
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
+  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
     method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: history.map((m) => ({ role: m.role, parts: [{ text: m.content }] })) }),
   });
@@ -1139,11 +1153,20 @@ async function bizAnswer(bot, history) {
 }
 // After a customer writes, the AI answers (only if the owner has not set a webhook and AI is on).
 async function answerWithAI(bot, userId) {
-  if (!process.env.GEMINI_API_KEY || !bot.ai_reply || bot.webhook_url) return;
+  if (!bot.ai_reply || bot.webhook_url) return;
+  const ownerNow = (await db.query("SELECT 1 FROM bot_messages WHERE bot_id=$1 AND user_id=$2 AND from_owner AND created_at > now() - interval '30 minutes' LIMIT 1", [bot.id, userId])).rowCount;
+  if (ownerNow) return; // the owner is answering this customer himself
+  let key = decryptBizKey(bot.gemini_key_enc);
+  if (!key) { // no key of its own: our key is used, within the daily limit
+    key = process.env.GEMINI_API_KEY || null;
+    if (!key) return;
+    const today = (await db.query("SELECT count(*)::int AS n FROM bot_messages WHERE bot_id=$1 AND direction='out' AND created_at > now() - interval '24 hours'", [bot.id])).rows[0].n;
+    if (today >= BIZ_AI_DAILY) { await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered) VALUES($1,$2,'out',$3,true)", [bot.id, userId, "This Business AI is busy today. Please try again tomorrow."]); return; }
+  }
   const rows = (await db.query("SELECT direction, body FROM bot_messages WHERE bot_id=$1 AND user_id=$2 ORDER BY id DESC LIMIT 8", [bot.id, userId])).rows.reverse();
   const history = rows.map((m) => ({ role: m.direction == "in" ? "user" : "assistant", content: m.body }));
   let reply;
-  try { reply = await bizAnswer(bot, history); } catch (e) { reply = "Sorry, we could not answer right now. Please try again shortly."; }
+  try { reply = await bizAnswer(bot, history, key); } catch (e) { reply = "Sorry, we could not answer right now. Please try again shortly."; }
   if (!reply) reply = "Thank you. We will get back to you soon.";
   await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered) VALUES($1,$2,'out',$3,true)", [bot.id, userId, reply.slice(0, 1000)]);
 }
@@ -1173,10 +1196,20 @@ app.patch("/api/bots/:id", need, wrap(async (req, res) => {
   const knowledge = String(req.body.knowledge || "").trim().slice(0, 3000), about = String(req.body.about || "").trim().slice(0, 200);
   const r = await db.query("UPDATE bots SET knowledge=$3, about=$4, ai_reply=$5 WHERE id=$1 AND owner_id=$2 AND NOT removed RETURNING id", [req.params.id, req.uid, knowledge, about, req.body.ai_reply !== false]);
   if (!r.rowCount) return bad(res, "Business AI not found.", 404);
+  const newKey = String(req.body.gemini_key || "").trim();
+  if (req.body.clear_key === true) await db.query("UPDATE bots SET gemini_key_enc=NULL, gemini_key_hint=NULL WHERE id=$1", [req.params.id]);
+  else if (newKey) {
+    // the key is tested with a tiny request before it is kept
+    const t = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + (process.env.GEMINI_MODEL || "gemini-3.8-flash") + ":generateContent?key=" + encodeURIComponent(newKey), {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "ping" }] }] }) }).catch(() => null);
+    if (!t || !t.ok) return bad(res, "This Gemini key does not work. Check it in Google AI Studio and try again.");
+    await db.query("UPDATE bots SET gemini_key_enc=$2, gemini_key_hint=$3 WHERE id=$1", [req.params.id, encryptBizKey(newKey), newKey.slice(-4)]);
+  }
   res.json({ ok: true });
 }));
 app.get("/api/bots", need, wrap(async (req, res) => {
-  const r = await db.query("SELECT id, name, about, knowledge, ai_reply, webhook_url, active, created_at FROM bots WHERE owner_id=$1 AND NOT removed ORDER BY id", [req.uid]);
+  const r = await db.query("SELECT id, name, about, knowledge, ai_reply, webhook_url, active, created_at, (gemini_key_enc IS NOT NULL) AS has_key, gemini_key_hint FROM bots WHERE owner_id=$1 AND NOT removed ORDER BY id", [req.uid]);
   res.json({ bots: r.rows });
 }));
 app.delete("/api/bots/:id", need, wrap(async (req, res) => {
@@ -1190,7 +1223,7 @@ app.post("/api/bots/:id/chat", need, userBotLimit, wrap(async (req, res) => {
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
   const text = String(req.body.text || "").trim().slice(0, 1000);
   if (!text) return bad(res, "Write something first.");
-  const b = (await db.query("SELECT id, name, webhook_url, builtin, knowledge, ai_reply FROM bots WHERE id=$1 AND active AND NOT removed", [req.params.id])).rows[0];
+  const b = (await db.query("SELECT id, name, webhook_url, builtin, knowledge, ai_reply, gemini_key_enc FROM bots WHERE id=$1 AND active AND NOT removed", [req.params.id])).rows[0];
   if (!b) return bad(res, "This bot is not available.", 404);
   const ins = await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body) VALUES($1,$2,'in',$3) RETURNING id, created_at", [b.id, req.uid, text]);
   if (b.builtin) { // the help bot answers at once
@@ -1203,6 +1236,33 @@ app.post("/api/bots/:id/chat", need, userBotLimit, wrap(async (req, res) => {
   }
   res.json({ ok: true, id: ins.rows[0].id }); // the AI's reply (if any) is written a moment later; the chat picks it up
   answerWithAI(b, req.uid).catch(() => {});
+}));
+// The owner sees his customers (one row each, newest first) and can answer them himself.
+async function ownBot(req, res) {
+  if (!numId(req.params.id)) { bad(res, "Invalid id."); return null; }
+  const b = (await db.query("SELECT id, name, ai_reply, webhook_url FROM bots WHERE id=$1 AND owner_id=$2 AND NOT removed", [req.params.id, req.uid])).rows[0];
+  if (!b) { bad(res, "Business AI not found.", 404); return null; }
+  return b;
+}
+app.get("/api/bots/:id/customers", need, wrap(async (req, res) => {
+  const b = await ownBot(req, res); if (!b) return;
+  const r = await db.query(`SELECT * FROM (SELECT DISTINCT ON (m.user_id) m.user_id, u.name, m.body, m.direction, m.created_at FROM bot_messages m JOIN users u ON u.id=m.user_id
+    WHERE m.bot_id=$1 ORDER BY m.user_id, m.id DESC) t ORDER BY created_at DESC LIMIT 200`, [b.id]);
+  res.json({ customers: r.rows });
+}));
+app.get("/api/bots/:id/customers/:uid/chat", need, wrap(async (req, res) => {
+  const b = await ownBot(req, res); if (!b) return;
+  const uid = String(req.params.uid || "").toLowerCase(); if (!isId(uid)) return bad(res, "Invalid id.");
+  const r = await db.query("SELECT id, direction, body, from_owner, created_at FROM (SELECT id, direction, body, from_owner, created_at FROM bot_messages WHERE bot_id=$1 AND user_id=$2 ORDER BY id DESC LIMIT 60) t ORDER BY id", [b.id, uid]);
+  res.json({ messages: r.rows });
+}));
+app.post("/api/bots/:id/customers/:uid/reply", need, userBotLimit, wrap(async (req, res) => {
+  const b = await ownBot(req, res); if (!b) return;
+  const uid = String(req.params.uid || "").toLowerCase(); if (!isId(uid)) return bad(res, "Invalid id.");
+  const text = String(req.body.text || "").trim().slice(0, 1000);
+  if (!text) return bad(res, "Write something first.");
+  const r = await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered,from_owner) VALUES($1,$2,'out',$3,true,true) RETURNING id", [b.id, uid, text]);
+  res.json({ ok: true, id: r.rows[0].id });
 }));
 // The chat with a bot, newest last.
 app.get("/api/bots/:id/chat", need, wrap(async (req, res) => {
