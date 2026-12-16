@@ -124,6 +124,10 @@ ALTER TABLE statuses ADD COLUMN IF NOT EXISTS audience text NOT NULL DEFAULT 'fo
 CREATE TABLE IF NOT EXISTS bots(id bigserial PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, name text NOT NULL, about text NOT NULL DEFAULT '', token_hash text NOT NULL UNIQUE, webhook_url text, active boolean NOT NULL DEFAULT true, removed boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS bot_messages(id bigserial PRIMARY KEY, bot_id bigint NOT NULL REFERENCES bots(id) ON DELETE CASCADE, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, direction text NOT NULL, body text NOT NULL, delivered boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS bot_messages_chat ON bot_messages(bot_id, user_id, id);
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS builtin boolean NOT NULL DEFAULT false;
+ALTER TABLE bots ALTER COLUMN owner_id DROP NOT NULL;
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS knowledge text NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS ai_reply boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS ai_messages(id bigserial PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, role text NOT NULL, content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS ai_user ON ai_messages(user_id, id);
 ALTER TABLE statuses ADD COLUMN IF NOT EXISTS image text;
