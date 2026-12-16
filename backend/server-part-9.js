@@ -216,6 +216,7 @@ app.get("/api/profile/:uid", need, wrap(async (req, res) => {
        (SELECT count(*)::int FROM posts p WHERE p.user_id=u.id AND NOT p.removed) AS posts,
        (SELECT count(*)::int FROM follows f WHERE f.followee=u.id) AS followers,
        (SELECT count(*)::int FROM follows f WHERE f.follower=u.id) AS following,
+       (SELECT count(*)::int FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=u.id) AS friends,
        EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=u.id) AS am_following,
        EXISTS (SELECT 1 FROM follows f WHERE f.follower=u.id AND f.followee=$1) AS follows_me,
        EXISTS (SELECT 1 FROM follow_requests fr WHERE fr.follower=$1 AND fr.followee=u.id) AS requested
@@ -224,7 +225,7 @@ app.get("/api/profile/:uid", need, wrap(async (req, res) => {
   if (!r.rows[0]) return bad(res, "This profile is not available.", 404);
   const P = r.rows[0];
   // A private account hides its posts AND its numbers from people who do not follow it.
-  if (P.locked && !P.am_following && P.id !== req.uid) { P.posts = null; P.followers = null; P.following = null; P.hidden = true; }
+  if (P.locked && !P.am_following && P.id !== req.uid) { P.posts = null; P.followers = null; P.following = null; P.friends = null; P.hidden = true; }
   res.json(P);
 }));
 
@@ -301,7 +302,7 @@ function hasBadWords(text) {
 // A restriction is one event with its reason: the person can appeal it from Account status.
 async function punish(uid, reason, postId) {
   await db.query("INSERT INTO notifications(user_id,actor_id,kind,post_id) VALUES($1,$1,'moderation',$2)", [uid, postId || null]);
-  notify(uid, "moderation", { title: "Account review", body: "Something you posted was removed. Open Orivoclass to see why and appeal.", tag: "mod" + uid, type: "moderation" }).catch(() => {});
+  notify(uid, "moderation", { title: "Orivoclass updates", body: "Something you posted was removed. Open Orivoclass to see why and appeal.", tag: "mod" + uid, type: "moderation" }).catch(() => {});
   await db.query("INSERT INTO sanctions(user_id,kind,reason,until,penalty,post_id) VALUES($1,'restriction',$2,now()+interval '24 hours',15,$3)", [uid, reason, postId || null]);
   await db.query("UPDATE users SET trust_score=GREATEST(0, COALESCE(trust_score,100)-15), trust_updated_at=now() WHERE id=$1", [uid]);
   // 10 restrictions in 2 days: 24 hours without posting, chatting, liking or commenting
