@@ -158,8 +158,10 @@ app.get("/api/status/:id/image", need, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return bad(res, "Invalid id.");
   const r = await db.query(
     `SELECT s.image FROM statuses s WHERE s.id=$2 AND s.image IS NOT NULL AND s.created_at > now() - interval '24 hours'
-       AND (s.user_id=$1 OR (EXISTS (SELECT 1 FROM contacts c WHERE c.owner=$1 AND c.contact=s.user_id)
-            AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=s.user_id AND b.blocked=$1) OR (b.blocker=$1 AND b.blocked=s.user_id))))`, [req.uid, req.params.id]);
+       AND (s.user_id=$1 OR (
+            (s.audience='friends' AND EXISTS (SELECT 1 FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 AND a.followee=s.user_id))
+         OR (s.audience<>'friends' AND EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=s.user_id)))
+         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=s.user_id AND b.blocked=$1) OR (b.blocker=$1 AND b.blocked=s.user_id)))`, [req.uid, req.params.id]);
   if (!r.rows[0]) return bad(res, "Not found.", 404);
   res.json({ image: r.rows[0].image });
 }));
