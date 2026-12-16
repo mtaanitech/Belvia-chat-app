@@ -153,7 +153,9 @@ app.get("/api/status", need, wrap(async (req, res) => {
             (SELECT count(*)::int FROM status_views v WHERE v.status_id=s.id AND s.user_id=$1) AS views
      FROM statuses s JOIN users u ON u.id = s.user_id LEFT JOIN contacts k ON k.owner=$1 AND k.contact=s.user_id
      WHERE s.created_at > now() - interval '24 hours'
-       AND (s.user_id=$1 OR EXISTS (SELECT 1 FROM contacts c WHERE c.owner=$1 AND c.contact=s.user_id))
+       AND (s.user_id=$1
+            OR (s.audience='friends' AND EXISTS (SELECT 1 FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 AND a.followee=s.user_id))
+            OR (s.audience<>'friends' AND EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=s.user_id)))
        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=s.user_id AND b.blocked=$1) OR (b.blocker=$1 AND b.blocked=s.user_id))
      ORDER BY s.created_at DESC`, [req.uid]);
   res.json({ status: r.rows });
@@ -171,7 +173,8 @@ app.post("/api/status", need, wrap(async (req, res) => {
     image = p;
   }
   if (!body && !image) return bad(res, "Write something or add a photo first.");
-  await db.query("INSERT INTO statuses(user_id,body,color,image) VALUES($1,$2,$3,$4)", [req.uid, body, color, image]);
+  const audience = req.body.audience === "friends" ? "friends" : "followers";
+  await db.query("INSERT INTO statuses(user_id,body,color,image,audience) VALUES($1,$2,$3,$4,$5)", [req.uid, body, color, image, audience]);
   if (webpush) { // tell the people who can see it (fire and forget)
     const me = (await db.query("SELECT name FROM users WHERE id=$1", [req.uid])).rows[0];
     const to = await db.query("SELECT owner AS contact FROM contacts WHERE contact=$1 AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=$1 AND b.blocked=contacts.owner) OR (b.blocker=contacts.owner AND b.blocked=$1))", [req.uid]);
