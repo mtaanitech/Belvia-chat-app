@@ -219,16 +219,29 @@ async function frostCheck(id) {
 }
 // Frostwood sends the SMS when FROST_API_KEY is set. Endpoint: POST /sms (sender_id optional when the account has one approved sender).
 // Talks.africa: used first when TALKS_API_KEY is set (the shared Sender ID until ours is approved).
+// The number is written as +254XXXXXXXXX. The sender name is sent only when TALKS_SENDER is set (a name must be approved to be used).
+function talksNumber(to) {
+  const d = String(to || "").replace(/[^0-9]/g, "");
+  if (d.startsWith("254")) return "+" + d;
+  if (d.startsWith("0")) return "+254" + d.slice(1);
+  if (d.length === 9) return "+254" + d;
+  return "+" + d;
+}
 async function sendViaTalks(to, text) {
+  const payload = { to: talksNumber(to), message: text, type: "transactional" };
+  if (process.env.TALKS_SENDER) payload.from = process.env.TALKS_SENDER;
   const r = await fetch("https://api.talks.africa/v1/sms/send", {
     method: "POST",
     headers: { Authorization: "Bearer " + process.env.TALKS_API_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ to, message: text, from: process.env.TALKS_SENDER || "Orivoclass", type: "transactional" }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(20000),
   });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error("Talks " + r.status + ": " + (j.message || j.error || "request failed"));
-  return j;
+  const raw = await r.text();
+  if (!r.ok) {
+    console.log("Talks error", r.status, raw.slice(0, 400)); // the real reason from talks, shown in Logs
+    throw new Error("Talks " + r.status + ": " + (raw.slice(0, 160) || "request failed"));
+  }
+  try { return JSON.parse(raw); } catch (e) { return { ok: true }; }
 }
 async function sendSms(to, text) {
   if (process.env.TALKS_API_KEY) return sendViaTalks(to, text);
