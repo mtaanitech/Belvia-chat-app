@@ -1286,4 +1286,25 @@ app.get("/bot/api/updates", botAuth, botLimit, wrap(async (req, res) => {
     UPDATE bot_messages m SET delivered=true FROM t WHERE m.id=t.id RETURNING m.id, m.user_id, m.body, m.created_at ORDER BY m.id`, [req.bot.id]);
   res.json({ updates: r.rows.map((x) => ({ id: x.id, user_id: x.user_id, text: x.body, created_at: x.created_at })) });
 }));
+
+// ---- Talks.africa events: sms.sent, sms.delivered, sms.failed. Kept so we can see whether OTP messages arrived. ----
+app.post("/hooks/talks", wrap(async (req, res) => {
+  const secret = process.env.TALKS_HOOK_SECRET || "";
+  if (secret && (req.query.secret !== secret && req.headers["x-hook-secret"] !== secret)) return bad(res, "Not allowed.", 401);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const data = body.data && typeof body.data === "object" ? body.data : {};
+  const raw = JSON.stringify(body).slice(0, 4000);
+  await db.query("INSERT INTO sms_events(event,message_id,recipient,status,raw) VALUES($1,$2,$3,$4,$5)",
+    [String(body.event || body.type || "").slice(0, 60), String(data.id || body.id || "").slice(0, 120), String(data.to || data.recipient || "").slice(0, 40), String(data.status || "").slice(0, 40), raw]);
+  console.log("SMS event:", String(body.event || body.type || "?"), "| to:", String(data.to || data.recipient || "?"), "| status:", String(data.status || "?"), "| id:", String(data.id || body.id || "?"));
+  res.json({ ok: true });
+}));
+// The newest events, for checking delivery (owner-only, key from the server settings).
+app.get("/api/admin/sms-events", (req, res, next) => {
+  if (!process.env.ADMIN_KEY || req.headers["x-admin-key"] !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
+  next();
+}, wrap(async (req, res) => {
+  const r = await db.query("SELECT id, event, message_id, recipient, status, created_at FROM sms_events ORDER BY id DESC LIMIT 100");
+  res.json({ events: r.rows });
+}));
 // END OF PART 10
