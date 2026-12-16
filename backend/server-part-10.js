@@ -1307,4 +1307,10 @@ app.get("/api/admin/sms-events", (req, res, next) => {
   const r = await db.query("SELECT id, event, message_id, recipient, status, created_at FROM sms_events ORDER BY id DESC LIMIT 100");
   res.json({ events: r.rows });
 }));
+// TEMPORARY: shows the address our server uses to call other services (for talks.africa). Needs the admin key: /debug/outbound-ip?key=YOUR_ADMIN_KEY
+app.get("/debug/outbound-ip", wrap(async (req, res) => {
+  if (!process.env.ADMIN_KEY || req.query.key !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
+  const r = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(10000) });
+  res.json(await r.json());
+}));
 // END OF PART 10
