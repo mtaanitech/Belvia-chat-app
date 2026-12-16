@@ -882,7 +882,7 @@ async function statusReply(t) {
   if (!STV || !t || STRBUSY) return;                            // one send at a time
   STRBUSY = true; setTimeout(() => (STRBUSY = false), 1500);
   const p = STV.people[STV.pi], it = p.items[STV.si];
-  try { const enc = await encryptFor(p.id, t).catch(() => null); await api("/messages", "POST", { to: p.id, body: enc || t, reply: "Status: " + String(it.body || "photo").slice(0, 60) }); if ($("strin")) $("strin").value = ""; toast("Reply sent"); }
+  try { const enc = await encryptFor(p.id, t).catch(() => null); await api("/messages", "POST", { to: p.id, body: enc || t, reply: "status:" + it.id + "|" + String(it.body || "").slice(0, 60) }); if ($("strin")) $("strin").value = ""; toast("Reply sent"); }
   catch (e) { toast(e.message); }
 }
 function stEmojiRow() {
@@ -1440,7 +1440,16 @@ function groupView() {
       (p.user_id === U.id ? '<button class="lnk" data-a="gpdel" data-id="' + c.id + '" data-p="' + p.id + '">Delete</button>' : (isMember ? '<button class="lnk" data-a="gprep" data-id="' + c.id + '" data-p="' + p.id + '">Report</button>' : "")) + '</div><div style="white-space:pre-wrap;margin:10px 0">' + esc(p.body) + '</div><div style="display:flex;gap:22px;font-size:14px"><button data-a="glike" data-id="' + c.id + '" data-p="' + p.id + '" style="border:0;background:none;font:inherit;font-weight:600;color:' + (p.liked ? "var(--ac)" : "var(--mu)") + '">' + (p.liked ? "♥" : "♡") + " " + p.likes + '</button><button data-a="gcmtopen" data-id="' + c.id + '" data-p="' + p.id + '" style="border:0;background:none;font:inherit;font-weight:600;color:var(--mu)">💬 ' + p.comments + "</button></div></div>").join("") ||
     '<p class="mut" style="padding:24px 16px">No posts yet.</p>';
   return '<div class="ov"><div class="hd"><button class="ib" data-a="gback" aria-label="Back">' + IC_BACK + '</button><h1 style="font-size:18px">' + esc(c.name) + '</h1><span style="flex:1"></span><button class="ib" data-a="gmenu" aria-label="More" style="font-size:24px;line-height:1">⋮</button></div><div class="body">' +
-    '<div class="cd" style="margin:12px 16px">' + (c.photo ? '<img src="' + c.photo + '" alt="" style="width:72px;height:72px;border-radius:20px;object-fit:cover">' : "") + '<b>' + esc(c.name) + '</b><span class="mut">' + esc(c.about || "") + '</span><small class="mut">' + c.members_count + " members · " + (c.is_public ? "Public" : "Private") + "</small>" + act + tools + "</div>" + admin + composer + posts + '<div style="height:24px"></div></div></div>';
+    '<div style="margin:12px 16px;border-radius:22px;overflow:hidden;background:var(--wh);border:1px solid var(--ln);box-shadow:0 2px 10px rgba(16,24,40,.06)">' +
+      '<div style="height:84px;background:linear-gradient(135deg,#2BB673,#F5A623)"></div>' +
+      '<div style="padding:0 16px 16px">' +
+        '<div style="display:flex;align-items:flex-end;gap:14px;margin-top:-38px">' +
+          (c.photo ? '<img src="' + c.photo + '" alt="" style="width:84px;height:84px;border-radius:22px;object-fit:cover;border:4px solid var(--wh);flex:none">' : '<span style="width:84px;height:84px;border-radius:22px;border:4px solid var(--wh);background:var(--acs);display:flex;align-items:center;justify-content:center;font-size:30px;flex:none">👥</span>') +
+          '<div style="flex:1;min-width:0;padding-bottom:6px"><b style="font-size:19px;display:block;overflow:hidden;text-overflow:ellipsis">' + esc(c.name) + '</b><small class="mut">' + c.members_count + ' members · ' + (c.is_public ? 'Public' : 'Private') + '</small></div>' +
+        '</div>' +
+        (c.about ? '<p class="mut" style="margin:12px 0 0;line-height:1.45">' + esc(c.about) + '</p>' : '') +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center">' + act + tools.replace('<div style="display:flex;gap:8px;margin-top:8px">', '').replace(/<\/div>$/, '') + '</div>' +
+      '</div></div>' + admin + composer + posts + '<div style="height:24px"></div></div></div>';
 }
 let GSETPH;
 function gmenuView() {
@@ -1828,6 +1837,15 @@ async function cachedImage(key, url) {
   let v = await IMGDB.get(key);
   if (!v) { v = (await api(url)).image; IMGDB.set(key, v); }
   return v;
+}
+// A reply to a status shows as a small card with the status picture (or its text) and opens that status when tapped.
+function replyHtml(r) {
+  if (!String(r).startsWith("status:")) return '<div class="q">' + esc(r) + "</div>";
+  const cut = String(r).indexOf("|"), sid = String(r).slice(7, cut > 0 ? cut : undefined), snip = cut > 0 ? String(r).slice(cut + 1) : "";
+  const st = (ST || []).find((z) => String(z.id) === sid);
+  const thumb = st && st.photo ? '<img src="' + esc(st.photo) + '" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none">'
+    : '<span style="width:44px;height:44px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;padding:4px;text-align:center;overflow:hidden;background:' + esc((st && st.color) || "var(--sf)") + ';color:#fff">' + esc(snip || "Status") + "</span>";
+  return '<div data-a="stopen" data-sid="' + sid + '" style="display:flex;align-items:center;gap:8px;padding:6px;margin:-2px 0 6px;border-radius:12px;background:var(--sf);cursor:pointer">' + thumb + '<span style="font-size:12px;color:var(--mu)">Replied to your status</span></div>';
 }
 const loadST = async () => {
   const fresh = (await api("/status/feed")).status;
@@ -2261,7 +2279,7 @@ function copyAttr(x) {
 }
 function msgsHtml() {
   if (!MS.length) return MSL ? '<div class="empty"><div class="spin" style="width:30px;height:30px;border-width:3px"></div></div>' : '<div class="empty"><b>No messages yet</b>Say hello.</div>';
-  return MS.map((x, i) => { const me = x.from_id == U.id; return dsep(x, MS[i - 1]) + '<button class="b ' + (me ? "me" : "") + '" data-a="' + (x.view_once && !me && !x.opened_at ? "vo" : "sel") + '" data-m="' + x.id + '"' + copyAttr(x) + '>' + (x.reply ? '<div class="q">' + esc(x.reply) + "</div>" : "") + bodyHtml(x, me) + '<div class="mt">' + (x.expires_at ? "⏱ " : "") + tmt(x.created_at) + (me ? (x.tmp ? " 🕓" : x.read_at ? ' <span class="rd">✓✓</span>' : " ✓") : "") + "</div></button>" + (x.reaction ? '<div class="re">' + esc(x.reaction) + "</div>" : "") + (V.sel == x.id ? '<div class="act"><button data-a="reply" data-m="' + x.id + '">Reply</button>' + ["👍", "❤️", "😂", "😮"].map((e) => '<button data-a="react" data-m="' + x.id + '" data-e="' + e + '" aria-label="React ' + e + '">' + e + "</button>").join("") + '' + (x.view_once ? "" : '<button data-a="copy" data-m="' + x.id + '">Copy</button><button data-a="fwd" data-m="' + x.id + '">Forward</button>') + (x.from_id == U.id && !x.view_once ? '<button data-a="medit" data-m="' + x.id + '">Edit</button>' : "") + '<button data-a="mdel" data-m="' + x.id + '">Delete</button></div>' : ""); }).join("");
+  return MS.map((x, i) => { const me = x.from_id == U.id; return dsep(x, MS[i - 1]) + '<button class="b ' + (me ? "me" : "") + '" data-a="' + (x.view_once && !me && !x.opened_at ? "vo" : "sel") + '" data-m="' + x.id + '"' + copyAttr(x) + '>' + (x.reply ? replyHtml(x.reply) : "") + bodyHtml(x, me) + '<div class="mt">' + (x.expires_at ? "⏱ " : "") + tmt(x.created_at) + (me ? (x.tmp ? " 🕓" : x.read_at ? ' <span class="rd">✓✓</span>' : " ✓") : "") + "</div></button>" + (x.reaction ? '<div class="re">' + esc(x.reaction) + "</div>" : "") + (V.sel == x.id ? '<div class="act"><button data-a="reply" data-m="' + x.id + '">Reply</button>' + ["👍", "❤️", "😂", "😮"].map((e) => '<button data-a="react" data-m="' + x.id + '" data-e="' + e + '" aria-label="React ' + e + '">' + e + "</button>").join("") + '' + (x.view_once ? "" : '<button data-a="copy" data-m="' + x.id + '">Copy</button><button data-a="fwd" data-m="' + x.id + '">Forward</button>') + (x.from_id == U.id && !x.view_once ? '<button data-a="medit" data-m="' + x.id + '">Edit</button>' : "") + '<button data-a="mdel" data-m="' + x.id + '">Delete</button></div>' : ""); }).join("");
 }
 const rpHtml = () => V.reply ? "<span>Replying to: " + esc(V.reply) + '</span><button class="ib" data-a="norep" aria-label="Cancel reply">✕</button>' : "";
 function peer() {
@@ -2706,6 +2724,7 @@ app.addEventListener("click", async (e) => {
     }
     if (a == "findfriends") return findFriends();
     if (a == "rpx") { V.ov = null; return render(); }
+    if (a == "stopen") { const sid = b.dataset.sid; if (!(ST || []).find((z) => String(z.id) === String(sid))) await loadST().catch(() => {}); V.ov = "view"; V.vid = sid; V.vimg = ""; return render(); }
     if (a == "tvopen") { window.open(TV_URL, "_blank", "noopener"); return; } // GitHub blocks showing the page inside an app, so it opens in the browser
     if (a == "tvx") { V.ov = null; return render(); }
     if (a == "tvbrowser") { window.open(TV_URL, "_blank", "noopener"); return; }
