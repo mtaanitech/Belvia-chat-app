@@ -131,6 +131,7 @@ ALTER TABLE bots ADD COLUMN IF NOT EXISTS ai_reply boolean NOT NULL DEFAULT true
 ALTER TABLE bots ADD COLUMN IF NOT EXISTS gemini_key_enc text;
 ALTER TABLE bots ADD COLUMN IF NOT EXISTS gemini_key_hint text;
 ALTER TABLE bot_messages ADD COLUMN IF NOT EXISTS from_owner boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS sms_events(id bigserial PRIMARY KEY, provider text NOT NULL DEFAULT 'talks', event text, message_id text, recipient text, status text, raw text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_messages(id bigserial PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, role text NOT NULL, content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS ai_user ON ai_messages(user_id, id);
 ALTER TABLE statuses ADD COLUMN IF NOT EXISTS image text;
