@@ -161,7 +161,7 @@ app.get("/.well-known/assetlinks.json", (req, res) => {
 
 // The app itself. Only these exact files are shown to visitors (never server.js or anything else).
 // They are looked for next to server.js, in a folder called "public", or one folder above.
-const APP_FILES = ["index.html", "admin.html", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"];
+const APP_FILES = ["index.html", "admin.html", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "bot-docs.html", "example-bot.js"];
 let ICONS = {}; try { ICONS = require("./icons.js"); } catch (e) {} // icons kept as text in icons.js (optional)
 // The app files are taken from the repository root first (the newest copy), then from "public" or the backend folder. Old copies inside backend are ignored.
 const appDir = [path.join(__dirname, ".."), path.join(__dirname, "public"), __dirname].find((d) => fs.existsSync(path.join(d, "index.html")));
