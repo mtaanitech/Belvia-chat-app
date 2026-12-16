@@ -1086,4 +1086,79 @@ app.post("/api/communities/:id/delete", need, wrap(async (req, res) => {
   await db.query("UPDATE communities SET removed=true WHERE id=$1", [cid]);
   res.json({ ok: true });
 }));
+
+// ---- Bot API: a person can make up to 3 bots. A chat with a bot is not encrypted, and it starts only when the person writes first. ----
+const BOT_MAX = 3;
+const botLimit = rateLimit({ windowMs: 60000, max: 60, keyGenerator: (req) => "bot" + (req.bot ? req.bot.id : req.uid || req.ip) });
+const userBotLimit = rateLimit({ windowMs: 60000, max: 30, keyGenerator: (req) => "ub" + req.uid });
+const botHash = (t) => require("crypto").createHash("sha256").update(String(t)).digest("hex");
+// A bot calls the API with its token: Authorization: Bot <token>
+const botAuth = wrap(async (req, res, next) => {
+  const m = /^Bot (\S+)$/.exec(req.headers.authorization || "");
+  if (!m) return bad(res, "Missing bot token.", 401);
+  const r = await db.query("SELECT id, owner_id, name, webhook_url FROM bots WHERE token_hash=$1 AND active AND NOT removed", [botHash(m[1])]);
+  if (!r.rows[0]) return bad(res, "Invalid bot token.", 401);
+  req.bot = r.rows[0];
+  next();
+});
+function validWebhook(u) { return !u || /^https:\/\/[^\s]{4,400}$/.test(String(u)); }
+
+// The owner makes a bot. The token is shown ONCE; only its fingerprint is kept.
+app.post("/api/bots", need, wrap(async (req, res) => {
+  const name = String(req.body.name || "").trim().slice(0, 40), about = String(req.body.about || "").trim().slice(0, 200);
+  const webhook = String(req.body.webhook_url || "").trim() || null;
+  if (name.length < 2) return bad(res, "Give the bot a name (at least 2 letters).");
+  if (!validWebhook(webhook)) return bad(res, "The webhook must start with https://");
+  const n = (await db.query("SELECT count(*)::int AS n FROM bots WHERE owner_id=$1 AND NOT removed", [req.uid])).rows[0].n;
+  if (n >= BOT_MAX) return bad(res, "You can have up to " + BOT_MAX + " bots.", 403);
+  const token = "obt_" + require("crypto").randomBytes(24).toString("hex");
+  const r = await db.query("INSERT INTO bots(owner_id,name,about,token_hash,webhook_url) VALUES($1,$2,$3,$4,$5) RETURNING id", [req.uid, name, about, botHash(token), webhook]);
+  res.json({ id: r.rows[0].id, token });
+}));
+app.get("/api/bots", need, wrap(async (req, res) => {
+  const r = await db.query("SELECT id, name, about, webhook_url, active, created_at FROM bots WHERE owner_id=$1 AND NOT removed ORDER BY id", [req.uid]);
+  res.json({ bots: r.rows });
+}));
+app.delete("/api/bots/:id", need, wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  await db.query("UPDATE bots SET removed=true, active=false WHERE id=$1 AND owner_id=$2", [req.params.id, req.uid]);
+  res.json({ ok: true });
+}));
+
+// A person writes to a bot. The first message starts the chat. If the bot has a webhook, it is told at once.
+app.post("/api/bots/:id/chat", need, userBotLimit, wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  const text = String(req.body.text || "").trim().slice(0, 1000);
+  if (!text) return bad(res, "Write something first.");
+  const b = (await db.query("SELECT id, name, webhook_url FROM bots WHERE id=$1 AND active AND NOT removed", [req.params.id])).rows[0];
+  if (!b) return bad(res, "This bot is not available.", 404);
+  const ins = await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body) VALUES($1,$2,'in',$3) RETURNING id, created_at", [b.id, req.uid, text]);
+  if (b.webhook_url) { // the bot's server is told about it; no answer is needed here
+    const me = (await db.query("SELECT name FROM users WHERE id=$1", [req.uid])).rows[0];
+    fetch(b.webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "message", bot_id: b.id, message_id: ins.rows[0].id, user_id: req.uid, user_name: me ? me.name : "", text }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+  }
+  res.json({ ok: true, id: ins.rows[0].id });
+}));
+// The chat with a bot, newest last.
+app.get("/api/bots/:id/chat", need, wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  const r = await db.query("SELECT id, direction, body, created_at FROM (SELECT id, direction, body, created_at FROM bot_messages WHERE bot_id=$1 AND user_id=$2 ORDER BY id DESC LIMIT 50) t ORDER BY id", [req.params.id, req.uid]);
+  res.json({ messages: r.rows });
+}));
+
+// The bot's server sends a message to a person who has written to the bot first.
+app.post("/bot/api/send", botAuth, botLimit, wrap(async (req, res) => {
+  const to = String(req.body.user_id || "").toLowerCase(), text = String(req.body.text || "").trim().slice(0, 1000);
+  if (!isId(to) || !text) return bad(res, "Send a user_id and a text.");
+  const started = (await db.query("SELECT 1 FROM bot_messages WHERE bot_id=$1 AND user_id=$2 AND direction='in' LIMIT 1", [req.bot.id, to])).rowCount;
+  if (!started) return bad(res, "That person has not written to this bot yet.", 403);
+  const r = await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered) VALUES($1,$2,'out',$3,true) RETURNING id", [req.bot.id, to, text]);
+  res.json({ ok: true, id: r.rows[0].id });
+}));
+// The bot's server picks up the new messages people sent to it (each one once).
+app.get("/bot/api/updates", botAuth, botLimit, wrap(async (req, res) => {
+  const r = await db.query(`WITH t AS (SELECT id FROM bot_messages WHERE bot_id=$1 AND direction='in' AND NOT delivered ORDER BY id LIMIT 100)
+    UPDATE bot_messages m SET delivered=true FROM t WHERE m.id=t.id RETURNING m.id, m.user_id, m.body, m.created_at ORDER BY m.id`, [req.bot.id]);
+  res.json({ updates: r.rows.map((x) => ({ id: x.id, user_id: x.user_id, text: x.body, created_at: x.created_at })) });
+}));
 // END OF PART 10
