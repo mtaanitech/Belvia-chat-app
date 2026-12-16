@@ -1313,4 +1313,11 @@ app.get("/debug/outbound-ip", wrap(async (req, res) => {
   const r = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(10000) });
   res.json(await r.json());
 }));
+// Keep-alive from inside the app: while the service is awake, it calls its own /health every 10 minutes.
+// (An outside monitor such as UptimeRobot is still needed, because a sleeping service cannot wake itself.)
+if (process.env.RENDER_EXTERNAL_URL) {
+  setInterval(() => {
+    fetch(process.env.RENDER_EXTERNAL_URL.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(15000) }).catch(() => {});
+  }, 10 * 60 * 1000);
+}
 // END OF PART 10
