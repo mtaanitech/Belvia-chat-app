@@ -1101,6 +1101,52 @@ const botAuth = wrap(async (req, res, next) => {
   req.bot = r.rows[0];
   next();
 });
+// Orivoclass Help: answers common questions right away. It is not owned by anyone and cannot be deleted.
+const HELP_FAQ = [
+  [["post", "posts", "share", "write"], "To post, tap 'Share something today' on Home. You can add a photo or a video of up to 1 minute. Posts must follow the Community Rules."],
+  [["verif", "badge", "tick"], "Verified badge: you start with a 1-month trial. Open Me → Verified badge and fill the short form. Renewal is KSh 80 for 45 days, or prepay 7 months for KSh 200, or 1 year for KSh 700."],
+  [["status"], "A status lasts 24 hours. Open the Status tab and tap + to add one. Choose who can see it: Followers or Friends."],
+  [["friend"], "Friends are people who follow each other. If you unfollow a friend, the friendship ends completely."],
+  [["community", "communities", "group"], "Communities are in Me → Community. Anyone can create one, public or private, and set whether people join directly or need approval."],
+  [["restrict", "removed", "appeal", "review", "suspend", "banned"], "If something you posted was removed, open Me → Account review to see why, and send an appeal."],
+  [["rule", "guideline", "policy"], "Read the Community Rules in Me → Help and legal → Community Rules."],
+  [["encrypt", "private chat", "secure"], "Chats between two people are end-to-end encrypted. Chats with a Business AI are not encrypted."],
+  [["business ai", "bot", "api"], "Business AI: open Me → Business AI. You can make up to 3. Developer docs are at orivoclass.onrender.com/bot-docs.html."],
+  [["install", "app"], "To install Orivoclass, tap Install on the banner at the top of Home. On iPhone, tap Share, then Add to Home Screen."],
+  [["delete account", "delete my account"], "To delete your account, open Me and tap Delete my account at the bottom. This cannot be undone."],
+];
+function helpAnswer(text) {
+  const t = String(text || "").toLowerCase();
+  const hit = HELP_FAQ.find(([words]) => words.some((w) => t.includes(w)));
+  return hit ? hit[1] : "I do not know that yet. You can ask about posts, status, friends, communities, verification, restrictions, the rules, or installing the app.";
+}
+async function ensureHelpBot() {
+  await db.query("INSERT INTO bots(name,about,token_hash,builtin) SELECT 'Orivoclass Help', 'Ask about posts, status, friends, verification and the rules.', 'builtin-help', true WHERE NOT EXISTS (SELECT 1 FROM bots WHERE builtin)");
+}
+setTimeout(() => ensureHelpBot().catch((e) => console.log("Help bot:", e.message)), 3000);
+// The AI for a Business AI: it speaks only from the owner's information.
+async function bizAnswer(bot, history) {
+  const system = "You are the customer assistant for the business '" + bot.name + "'. Answer customers using ONLY the business information below. "
+    + "If the answer is not in it, say politely that you will pass the question to the business, and do not guess prices or promises. Keep answers short, in the language the customer uses (Swahili or English).\n\nBusiness information:\n" + (bot.knowledge || "(none given yet)");
+  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: history.map((m) => ({ role: m.role, parts: [{ text: m.content }] })) }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("AI error " + r.status);
+  return ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || "").join("").trim();
+}
+// After a customer writes, the AI answers (only if the owner has not set a webhook and AI is on).
+async function answerWithAI(bot, userId) {
+  if (!process.env.GEMINI_API_KEY || !bot.ai_reply || bot.webhook_url) return;
+  const rows = (await db.query("SELECT direction, body FROM bot_messages WHERE bot_id=$1 AND user_id=$2 ORDER BY id DESC LIMIT 8", [bot.id, userId])).rows.reverse();
+  const history = rows.map((m) => ({ role: m.direction == "in" ? "user" : "assistant", content: m.body }));
+  let reply;
+  try { reply = await bizAnswer(bot, history); } catch (e) { reply = "Sorry, we could not answer right now. Please try again shortly."; }
+  if (!reply) reply = "Thank you. We will get back to you soon.";
+  await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered) VALUES($1,$2,'out',$3,true)", [bot.id, userId, reply.slice(0, 1000)]);
+}
 function validWebhook(u) { return !u || /^https:\/\/[^\s]{4,400}$/.test(String(u)); }
 
 // Find a bot by name (any signed-in person can search the active bots).
@@ -1113,16 +1159,24 @@ app.get("/api/bots/public", need, wrap(async (req, res) => {
 app.post("/api/bots", need, wrap(async (req, res) => {
   const name = String(req.body.name || "").trim().slice(0, 40), about = String(req.body.about || "").trim().slice(0, 200);
   const webhook = String(req.body.webhook_url || "").trim() || null;
+  const knowledge = String(req.body.knowledge || "").trim().slice(0, 3000);
   if (name.length < 2) return bad(res, "Give the bot a name (at least 2 letters).");
   if (!validWebhook(webhook)) return bad(res, "The webhook must start with https://");
   const n = (await db.query("SELECT count(*)::int AS n FROM bots WHERE owner_id=$1 AND NOT removed", [req.uid])).rows[0].n;
   if (n >= BOT_MAX) return bad(res, "You can have up to " + BOT_MAX + " bots.", 403);
   const token = "obt_" + require("crypto").randomBytes(24).toString("hex");
-  const r = await db.query("INSERT INTO bots(owner_id,name,about,token_hash,webhook_url) VALUES($1,$2,$3,$4,$5) RETURNING id", [req.uid, name, about, botHash(token), webhook]);
+  const r = await db.query("INSERT INTO bots(owner_id,name,about,token_hash,webhook_url,knowledge) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", [req.uid, name, about, botHash(token), webhook, knowledge]);
   res.json({ id: r.rows[0].id, token });
 }));
+app.patch("/api/bots/:id", need, wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  const knowledge = String(req.body.knowledge || "").trim().slice(0, 3000), about = String(req.body.about || "").trim().slice(0, 200);
+  const r = await db.query("UPDATE bots SET knowledge=$3, about=$4, ai_reply=$5 WHERE id=$1 AND owner_id=$2 AND NOT removed RETURNING id", [req.params.id, req.uid, knowledge, about, req.body.ai_reply !== false]);
+  if (!r.rowCount) return bad(res, "Business AI not found.", 404);
+  res.json({ ok: true });
+}));
 app.get("/api/bots", need, wrap(async (req, res) => {
-  const r = await db.query("SELECT id, name, about, webhook_url, active, created_at FROM bots WHERE owner_id=$1 AND NOT removed ORDER BY id", [req.uid]);
+  const r = await db.query("SELECT id, name, about, knowledge, ai_reply, webhook_url, active, created_at FROM bots WHERE owner_id=$1 AND NOT removed ORDER BY id", [req.uid]);
   res.json({ bots: r.rows });
 }));
 app.delete("/api/bots/:id", need, wrap(async (req, res) => {
@@ -1136,14 +1190,19 @@ app.post("/api/bots/:id/chat", need, userBotLimit, wrap(async (req, res) => {
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
   const text = String(req.body.text || "").trim().slice(0, 1000);
   if (!text) return bad(res, "Write something first.");
-  const b = (await db.query("SELECT id, name, webhook_url FROM bots WHERE id=$1 AND active AND NOT removed", [req.params.id])).rows[0];
+  const b = (await db.query("SELECT id, name, webhook_url, builtin, knowledge, ai_reply FROM bots WHERE id=$1 AND active AND NOT removed", [req.params.id])).rows[0];
   if (!b) return bad(res, "This bot is not available.", 404);
   const ins = await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body) VALUES($1,$2,'in',$3) RETURNING id, created_at", [b.id, req.uid, text]);
+  if (b.builtin) { // the help bot answers at once
+    await db.query("INSERT INTO bot_messages(bot_id,user_id,direction,body,delivered) VALUES($1,$2,'out',$3,true)", [b.id, req.uid, helpAnswer(text)]);
+    return res.json({ ok: true, id: ins.rows[0].id });
+  }
   if (b.webhook_url) { // the bot's server is told about it; no answer is needed here
     const me = (await db.query("SELECT name FROM users WHERE id=$1", [req.uid])).rows[0];
     fetch(b.webhook_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "message", bot_id: b.id, message_id: ins.rows[0].id, user_id: req.uid, user_name: me ? me.name : "", text }), signal: AbortSignal.timeout(8000) }).catch(() => {});
   }
-  res.json({ ok: true, id: ins.rows[0].id });
+  res.json({ ok: true, id: ins.rows[0].id }); // the AI's reply (if any) is written a moment later; the chat picks it up
+  answerWithAI(b, req.uid).catch(() => {});
 }));
 // The chat with a bot, newest last.
 app.get("/api/bots/:id/chat", need, wrap(async (req, res) => {
