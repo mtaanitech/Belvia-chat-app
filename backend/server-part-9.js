@@ -280,6 +280,12 @@ app.get("/api/admin/posts/:id", adminLimit, adminOnly, wrap(async (req, res) => 
   if (!r.rows[0]) return bad(res, "Post not found.", 404);
   res.json(r.rows[0]);
 }));
+app.post("/api/admin/posts/:id/restore", adminLimit, adminOnly, wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  const r = await db.query("UPDATE posts SET removed=false, removed_reason=NULL, flagged=NULL WHERE id=$1 RETURNING id", [req.params.id]);
+  if (!r.rowCount) return bad(res, "Post not found.", 404);
+  res.json({ ok: true });
+}));
 app.post("/api/admin/posts/:id/remove", adminLimit, adminOnly, wrap(async (req, res) => {
   if (!numId(req.params.id)) return bad(res, "Invalid id.");
   const reason = String(req.body.reason || "Removed by an admin").slice(0, 200);
