@@ -223,6 +223,24 @@ app.post("/api/messages/:id/hide", need, wrap(async (req, res) => {
 }));
 // ---- Admin: help someone who forgot their password or recovery code ----
 // Finds an account by phone number. Never shows the password or the recovery code; a new code is shown once.
+// Admin: lift a ban (the account can post and chat again).
+app.post("/api/admin/accounts/unban", adminLimit, adminOnly, wrap(async (req, res) => {
+  const ph = phoneOf(req.body.phone);
+  const u = (await db.query("SELECT id FROM users WHERE phone=$1", [ph])).rows[0];
+  if (!u) return bad(res, "No account uses this number.", 404);
+  await db.query("UPDATE sanctions SET appeal_status='accepted' WHERE user_id=$1 AND kind='ban' AND appeal_status IS DISTINCT FROM 'accepted'", [u.id]);
+  await db.query("UPDATE users SET banned=false WHERE id=$1", [u.id]);
+  res.json({ ok: true });
+}));
+// Admin: remove the current restriction and rest (the account can post again now).
+app.post("/api/admin/accounts/unrestrict", adminLimit, adminOnly, wrap(async (req, res) => {
+  const ph = phoneOf(req.body.phone);
+  const u = (await db.query("SELECT id FROM users WHERE phone=$1", [ph])).rows[0];
+  if (!u) return bad(res, "No account uses this number.", 404);
+  await db.query("UPDATE sanctions SET appeal_status='accepted' WHERE user_id=$1 AND kind IN ('restriction','rest') AND until > now() AND appeal_status IS DISTINCT FROM 'accepted'", [u.id]);
+  await db.query("UPDATE users SET rest_until=NULL, restricted_until=NULL WHERE id=$1", [u.id]);
+  res.json({ ok: true });
+}));
 app.get("/api/admin/accounts", adminLimit, adminOnly, wrap(async (req, res) => {
   const ph = phoneOf(req.query.phone);
   if (ph.length < 10) return bad(res, "Enter the full phone number, with the country code.");
@@ -1301,7 +1319,7 @@ app.post("/hooks/talks", wrap(async (req, res) => {
 }));
 // The newest events, for checking delivery (owner-only, key from the server settings).
 app.get("/api/admin/sms-events", (req, res, next) => {
-  if (!process.env.ADMIN_KEY || req.headers["x-admin-key"] !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
+  if (!process.env.ADMIN_KEY || req.headers["x-admin-ke"] !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
   next();
 }, wrap(async (req, res) => {
   const r = await db.query("SELECT id, event, message_id, recipient, status, created_at FROM sms_events ORDER BY id DESC LIMIT 100");
