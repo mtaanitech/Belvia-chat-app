@@ -138,7 +138,9 @@ function viewCountries() {
 let ACC = null;
 function viewAccounts() {
   const box = '<div class="box" style="max-width:720px;margin-bottom:18px"><h3>Reset an account</h3><span class="muted">Use this when someone lost their phone or password. Their number and password are removed, but their chats, contacts and posts stay. When they sign up again with the same number, the app asks if they want to restore their chats.</span><div style="display:flex;gap:10px;flex-wrap:wrap"><input id="resetphone" placeholder="+254712345678" autocomplete="off" style="flex:1;min-width:220px"><button class="b danger" id="resetgo">Reset this account</button></div></div>';
-  return verifyBox() + box + viewAccountsHelp();
+  const lift = '<div class="box" style="max-width:720px;margin-bottom:18px"><h3>Unban or lift a restriction</h3><span class="muted">Use this after an appeal is accepted, or after a mistake. The person can post and chat again straight away.</span>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px"><input id="upn" placeholder="+254712345678" style="flex:1;min-width:200px"><button class="b" id="unrestbtn">Lift restriction</button><button class="b ok" id="unbanbtn">Unban</button></div></div>';
+  return verifyBox() + lift + box + viewAccountsHelp();
 }
 function verifyBox() {
   return '<div class="box" style="max-width:720px;margin-bottom:18px"><h3>Verified badge</h3>' +
@@ -210,6 +212,7 @@ function viewAppeals() {
 function viewPosts() {
   const list = DATA.posts || [];
   let h = head("Reported posts", "Only posts that someone reported. Open a post to see its picture, or remove it.");
+  h += '<div class="box" style="max-width:720px;margin-bottom:18px"><h3>Find any post</h3><span class="muted">Type the post number to look at it, remove it, or put it back.</span><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px"><input id="pfind" placeholder="Post number, for example 120" style="flex:1;min-width:160px"><button class="b sec" id="pfgo">Find</button></div><div id="pfres" style="margin-top:10px"></div></div>';
   if (!list.length) return h + emptyBox("No reported posts right now.");
   h += '<div class="grid">' + list.map((x) => `
     <div class="box" data-p="${x.id}">
@@ -277,6 +280,19 @@ function bind() {
     const restrict = confirm("Also stop this person from posting for 24 hours?\n\nOK for nudity or other serious breaks.");
     try { await call("/posts/" + b.dataset.premove + "/remove", "POST", { reason: why, restrict }); await loadAll(); } catch (e) { showErr(e); }
   }));
+  const pfgo = $("pfgo");
+  if (pfgo) pfgo.onclick = async () => {
+    const id = (($("pfind") || {}).value || "").trim(); if (!/^\d+$/.test(id)) return showErr({ message: "Type a post number." });
+    try {
+      const p = await call("/posts/" + id);
+      $("pfres").innerHTML = '<div class="quote" style="max-height:140px">' + esc(p.body || (p.image ? "[photo only]" : "[no caption]")) + '</div>' + (p.image ? '<img class="thumb" alt="" src="' + esc(p.image) + '">' : '') +
+        '<div class="muted">Post #' + p.id + ' · author ' + esc(p.name || "") + ' · ' + (p.removed ? '<span class="tag red">Removed</span>' : '<span class="tag green">Live</span>') + '</div>' +
+        '<div class="actions">' + (p.removed ? '<button class="b ok" id="pfrestore">Put it back</button>' : '<button class="b danger" id="pfremove">Remove post</button>') + '</div>';
+      const rm = $("pfremove"), rs = $("pfrestore");
+      if (rm) rm.onclick = async () => { const why = prompt("Why is this post removed? The author will see this.", "Breaks our Community Rules"); if (why === null) return; try { await call("/posts/" + id + "/remove", "POST", { reason: why, restrict: false }); await loadAll(); } catch (e) { showErr(e); } };
+      if (rs) rs.onclick = async () => { try { await call("/posts/" + id + "/restore", "POST", {}); await loadAll(); } catch (e) { showErr(e); } };
+    } catch (e) { showErr(e); }
+  };
   document.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = async () => {
     const box = b.closest("[data-p]");
     if (b.dataset.ph !== "approve" && !confirm("Apply this to the photo or profile?")) return;
@@ -316,6 +332,9 @@ function bind() {
     if (off && !confirm("Turn this country OFF? People there will not be able to sign up.")) return;
     try { await call("/countries", "PUT", { code: b.dataset.cty, enabled: !off }); await loadCountries(); render(); } catch (e) { showErr(e); }
   }));
+  const ub = $("unbanbtn"), ur = $("unrestbtn");
+  if (ub) ub.onclick = async () => { const ph = ($("upn") || {}).value || ""; if (!ph.trim()) return showErr({ message: "Enter the phone number first." }); if (!confirm("Unban this account?")) return; try { await call("/accounts/unban", "POST", { phone: ph.trim() }); alert("Done. The account is unbanned."); } catch (e) { showErr(e); } };
+  if (ur) ur.onclick = async () => { const ph = ($("upn") || {}).value || ""; if (!ph.trim()) return showErr({ message: "Enter the phone number first." }); if (!confirm("Lift the current restriction or rest for this account?")) return; try { await call("/accounts/unrestrict", "POST", { phone: ph.trim() }); alert("Done. The restriction is lifted."); } catch (e) { showErr(e); } };
   const vs = $("vset");
   if (vs) vs.onclick = async () => {
     const ph = ($("vphone").value || "").trim();
