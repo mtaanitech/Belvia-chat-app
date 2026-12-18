@@ -1158,11 +1158,13 @@ function decryptBizKey(enc) {
 }
 // The AI for a Business AI: it speaks only from the owner's information.
 async function bizAnswer(bot, history, key) {
-  const system = "You are the customer assistant for the business '" + bot.name + "'. Answer customers using ONLY the business information below. "
-    + "If the answer is not in it, say politely that you will pass the question to the business, and do not guess prices or promises. Keep answers short, in the language the customer uses (Swahili or English).\n\nBusiness information:\n" + (bot.knowledge || "(none given yet)");
+  const system = "You are the friendly customer assistant for the business '" + bot.name + "'. Greet people warmly and answer the way a helpful person would, in a short, natural way (one or two sentences, sometimes a light emoji). "
+    + "Use the business information below for prices, opening hours, services, delivery and payment. Do not invent prices, promises or details that are not in it. "
+    + "If someone asks something that is not in the information, say kindly that you will pass the question to the business, and suggest what they can ask instead. "
+    + "End with a short, helpful question when it fits, such as what they need today. Answer in the language the customer uses (Swahili or English).\n\nBusiness information:\n" + (bot.knowledge || "(none given yet)");
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
-    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(12000),
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: history.map((m) => ({ role: m.role, parts: [{ text: m.content }] })) }),
   });
   const j = await r.json().catch(() => ({}));
@@ -1314,12 +1316,12 @@ app.post("/hooks/talks", wrap(async (req, res) => {
   const raw = JSON.stringify(body).slice(0, 4000);
   await db.query("INSERT INTO sms_events(event,message_id,recipient,status,raw) VALUES($1,$2,$3,$4,$5)",
     [String(body.event || body.type || "").slice(0, 60), String(data.id || body.id || "").slice(0, 120), String(data.to || data.recipient || "").slice(0, 40), String(data.status || "").slice(0, 40), raw]);
-  console.log("SMS event:", String(body.event || body.type || "?"), "| to:", String(data.to || data.recipient || "?"), "| status:", String(data.status || "?"), "| id:", String(data.id || body.id || "?"));
+  console.log("SMS event:", String(body.event || body.type || "?"), "| to:", String(body.event || body.type || "?"), "| to:", String(data.to || data.recipient || "?"), "| status:", String(data.status || "?"), "| id:", String(data.id || body.id || "?"));
   res.json({ ok: true });
 }));
 // The newest events, for checking delivery (owner-only, key from the server settings).
 app.get("/api/admin/sms-events", (req, res, next) => {
-  if (!process.env.ADMIN_KEY || req.headers["x-admin-ke"] !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
+  if (!process.env.ADMIN_KEY || req.headers["x-admin-key"] !== process.env.ADMIN_KEY) return bad(res, "Not allowed.", 401);
   next();
 }, wrap(async (req, res) => {
   const r = await db.query("SELECT id, event, message_id, recipient, status, created_at FROM sms_events ORDER BY id DESC LIMIT 100");
