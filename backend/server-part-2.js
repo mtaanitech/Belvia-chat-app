@@ -35,6 +35,7 @@ app.post("/api/signup", authLimit, wrap(async (req, res) => {
     }
     await db.query("DELETE FROM otps WHERE phone=$1", [phone]);
     await trustDevice(r.rows[0].id, cleanDev(req.body.device), deviceName(req));
+    partnerJoin(req.body.ref, r.rows[0].id); // a verified new person, counted for the partner who invited them
     res.json({ ...(await newSession(r.rows[0], req)), recovery_code: code });
   } catch (e) {
     if (e.code === "23505") return bad(res, "This number is already registered.", 409);
@@ -74,7 +75,15 @@ app.post("/api/login", authLimit, wrap(async (req, res) => {
   }
   // A new device: if the account has no other device signed in, it is simply the first one.
   const active = await db.query("SELECT 1 FROM sessions WHERE user_id=$1 AND last_seen > now() - interval '30 days' LIMIT 1", [u.id]);
-  if (!active.rowCount) { await trustDevice(u.id, dev, deviceName(req)); return res.json(await newSession(u, req)); }
+  // Approval from another device is OFF unless DEVICE_APPROVAL=true is set on the server.
+  const APPROVAL_ON = process.env.DEVICE_APPROVAL === "true";
+  if (!active.rowCount) { await trustDevice(u.id, dev, deviceName(req)); return res.json(await newSession(u, req)); } // the first device
+  // A new phone: the recovery code opens it (and makes it a trusted device).
+  if (req.body.recovery_code && u.recovery_hash && u.recovery_hash === hashCode(req.body.recovery_code)) {
+    await trustDevice(u.id, dev, deviceName(req));
+    return res.json(await newSession(u, req));
+  }
+  if (!APPROVAL_ON) return res.json({ need_recovery: true }); // ask for the recovery code on this new phone
   if ((await db.query("SELECT 1 FROM login_requests WHERE user_id=$1 AND status='denied' AND created_at > now() - interval '1 hour'", [u.id])).rowCount)
     return bad(res, "A login to this account was blocked by its owner. Try again later, or use your recovery code.", 403);
   const many = await db.query("SELECT count(*)::int AS n FROM login_requests WHERE user_id=$1 AND created_at > now() - interval '1 hour'", [u.id]);
@@ -148,6 +157,47 @@ app.post("/api/logout", need, wrap(async (req, res) => {
 }));
 
 // Forgot password: number + recovery code + new password. A new code is issued after use.
+// Forgot password by SMS: a 6-digit code goes to the number on the account. The same limits as sign-up apply.
+// It does not say whether the number has an account (so nobody can check who uses Orivoclass).
+app.post("/api/reset/send", authLimit, wrap(async (req, res) => {
+  const phone = phoneOf(req.body.phone);
+  if (phone.length < 10 || phone.length > 16) return bad(res, "Enter a valid phone number.");
+  const u = (await db.query("SELECT id FROM users WHERE phone=$1", [phone])).rows[0];
+  if (!u) return res.json({ sent: true });
+  const prev = (await db.query("SELECT last_sent FROM otps WHERE phone=$1", [phone])).rows[0];
+  if (prev && Date.now() - new Date(prev.last_sent).getTime() < 30000) return bad(res, "Wait 30 seconds before asking for a new code.", 429);
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+  await db.query(
+    `INSERT INTO otps(phone,code_hash,expires_at,attempts,last_sent) VALUES($1,$2,now()+interval '10 minutes',0,now())
+     ON CONFLICT (phone) DO UPDATE SET code_hash=EXCLUDED.code_hash, expires_at=EXCLUDED.expires_at, attempts=0, last_sent=now()`,
+    [phone, otpHash(phone, code)]);
+  try { await sendSms(phone, "Orivoclass code: " + code + ". Use it to reset your password. Valid for 10 minutes. If you did not ask for it, ignore this message."); }
+  catch (e) { console.error(e.message); return bad(res, "Could not send the SMS: " + String(e.message).slice(0, 160), 502); }
+  res.json({ sent: true });
+}));
+// Sets a new password with the SMS code. Every other device is signed out, the same as with a recovery code.
+app.post("/api/reset/confirm", authLimit, wrap(async (req, res) => {
+  const phone = phoneOf(req.body.phone), password = String(req.body.password || ""), otp = String(req.body.otp || "").replace(/\D/g, "");
+  if (password.length < 8) return bad(res, "Password must be at least 8 characters.");
+  const row = (await db.query("SELECT * FROM otps WHERE phone=$1", [phone])).rows[0];
+  if (!row || new Date(row.expires_at) < new Date()) return bad(res, "The code expired. Ask for a new one.", 410);
+  if (row.attempts >= 5) return bad(res, "Too many wrong tries. Ask for a new code.", 429);
+  if (row.code_hash !== otpHash(phone, otp)) {
+    await db.query("UPDATE otps SET attempts=attempts+1 WHERE phone=$1", [phone]);
+    return bad(res, "Wrong code.", 400);
+  }
+  const u = (await db.query("SELECT * FROM users WHERE phone=$1", [phone])).rows[0];
+  if (!u) return bad(res, "Wrong code.", 400);
+  const lmS = await lockMsg(u);
+  if (lmS) return res.status(403).json({ error: lmS, appeal: true });
+  await db.query("UPDATE users SET pass_hash=$2 WHERE id=$1", [u.id, await bcrypt.hash(password, 10)]);
+  await db.query("DELETE FROM otps WHERE phone=$1", [phone]);
+  await db.query("DELETE FROM sessions WHERE user_id=$1", [u.id]);
+  await db.query("UPDATE login_requests SET status='denied' WHERE user_id=$1 AND status='pending'", [u.id]);
+  await trustDevice(u.id, cleanDev(req.body.device), deviceName(req));
+  res.json({ ...(await newSession(u, req)) });
+}));
+
 app.post("/api/recover", authLimit, wrap(async (req, res) => {
   const password = String(req.body.password || "");
   if (password.length < 8) return bad(res, "Password must be at least 8 characters.");
@@ -206,6 +256,11 @@ app.put("/api/me", need, wrap(async (req, res) => {
 }));
 
 // ---- Profile photo (small JPEG, resized by the app) ----
+// Hide or show my number from people who saved me.
+app.put("/api/me/hide-phone", need, wrap(async (req, res) => {
+  await db.query("UPDATE users SET hide_phone=$2 WHERE id=$1", [req.uid, req.body.hide === true]);
+  res.json({ ok: true, hide_phone: req.body.hide === true });
+}));
 app.put("/api/me/photo", need, wrap(async (req, res) => {
   const p = String(req.body.photo || "");
   const m = /^data:image\/jpeg;base64,([A-Za-z0-9+\/]+={0,2})$/.exec(p);
