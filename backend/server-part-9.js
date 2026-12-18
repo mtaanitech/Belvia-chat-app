@@ -74,7 +74,9 @@ app.get("/api/feed", need, wrap(async (req, res) => {
   // For you: a mix of the strongest posts (of today and of the days before) and the newest ones.
   // Posts set to Followers only appear here for the people who follow the author (POST_OK checks that).
   // Posts this person already scrolled past go to the back of the line, not out of the feed.
-  const score = `((SELECT count(*) FROM post_likes l WHERE l.post_id=p.id) + 2*(SELECT count(*) FROM post_comments c WHERE c.post_id=p.id AND NOT c.removed) + 0.2*(SELECT count(*) FROM post_views v WHERE v.post_id=p.id) + 1)::float8 * (CASE WHEN u.verified_until > now() THEN 1.5 ELSE 1 END) / power((extract(epoch FROM (now() - p.created_at))/3600.0 + 2)::float8, 1.2)`;
+  // People you know come first: a friend (you follow each other) gets x1.6, someone you follow gets x1.3.
+  const knowBoost = `(CASE WHEN EXISTS (SELECT 1 FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 AND a.followee=p.user_id) THEN 1.6 WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=p.user_id) THEN 1.3 ELSE 1 END)`;
+  const score = `((SELECT count(*) FROM post_likes l WHERE l.post_id=p.id) + 2*(SELECT count(*) FROM post_comments c WHERE c.post_id=p.id AND NOT c.removed) + 0.2*(SELECT count(*) FROM post_views v WHERE v.post_id=p.id) + 1)::float8 * (CASE WHEN u.verified_until > now() THEN 1.5 ELSE 1 END) * ${knowBoost} / power((extract(epoch FROM (now() - p.created_at))/3600.0 + 2)::float8, 1.2)`;
   const base = `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE ${POST_OK}`;
   const unseen = `AND NOT EXISTS (SELECT 1 FROM post_views v WHERE v.post_id=p.id AND v.viewer=$1)`;
   const [top, fresh, old] = await Promise.all([
@@ -86,6 +88,12 @@ app.get("/api/feed", need, wrap(async (req, res) => {
   for (let i = 0; i < Math.max(top.rows.length, fresh.rows.length); i++) { add(top.rows[i]); add(fresh.rows[i]); }
   // Everything else (already seen, and older posts) comes after, so the feed keeps going and never ends.
   for (const x of old.rows) add(x);
+  // Variety: no more than two posts in a row from the same person. The rest wait a little further down.
+  {
+    const out = [], later = [];
+    for (const x of list) { const n = out.length; if (n >= 2 && out[n - 1].user_id === x.user_id && out[n - 2].user_id === x.user_id) later.push(x); else out.push(x); }
+    list.splice(0, list.length, ...out, ...later);
+  }
   if (off === 0) {
     const paid = await boostsFor(req.uid);
     let n = 0;
