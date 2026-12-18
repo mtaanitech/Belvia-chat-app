@@ -20,10 +20,10 @@ app.post("/api/signup", authLimit, wrap(async (req, res) => {
   const hash = await bcrypt.hash(password, 10);
   const code = makeCode();
   const rs = (await db.query("SELECT id, user_id FROM account_resets WHERE phone=$1 AND expires_at > now()", [phone])).rows[0];
-  if (rs && req.body.restore === undefined) return res.json({ restore_available: true }); // ask the person first
+  // An account that the admin reset comes back by itself: the old chats, contacts and posts return with the new login details.
   try {
     let r;
-    if (rs && req.body.restore === true) { // keep the old chats, contacts and posts; only the login details are new
+    if (rs) { // keep the old chats, contacts and posts; only the login details are new
       r = await db.query("UPDATE users SET phone=$2, name=$3, pass_hash=$4, recovery_hash=$5 WHERE id=$1 RETURNING *", [rs.user_id, phone, name, hash, hashCode(code)]);
       await db.query("DELETE FROM account_resets WHERE id=$1", [rs.id]);
     } else {
@@ -83,7 +83,7 @@ app.post("/api/login", authLimit, wrap(async (req, res) => {
     await trustDevice(u.id, dev, deviceName(req));
     return res.json(await newSession(u, req));
   }
-  if (!APPROVAL_ON) return res.json({ need_recovery: true }); // ask for the recovery code on this new phone
+  if (!APPROVAL_ON) { await trustDevice(u.id, dev, deviceName(req)); return res.json(await newSession(u, req)); } // a new phone signs in with the number and password
   if ((await db.query("SELECT 1 FROM login_requests WHERE user_id=$1 AND status='denied' AND created_at > now() - interval '1 hour'", [u.id])).rowCount)
     return bad(res, "A login to this account was blocked by its owner. Try again later, or use your recovery code.", 403);
   const many = await db.query("SELECT count(*)::int AS n FROM login_requests WHERE user_id=$1 AND created_at > now() - interval '1 hour'", [u.id]);
