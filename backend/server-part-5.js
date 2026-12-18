@@ -44,10 +44,13 @@ const APP_UPDATES = [
 ];
 // The app reads this list for "Recent changes" on the About page.
 app.get("/api/updates", (req, res) => res.json({ updates: APP_UPDATES }));
-const AI_SYSTEM = process.env.AI_SYSTEM !== undefined ? process.env.AI_SYSTEM : `You are Orivoclass AI: a funny, warm, smart friend. Use emojis naturally. Reply in the person's language (Swahili, English or Sheng). Keep replies short unless detail is asked. Do not ask a question in every reply; ask only when you truly need to. Remember the conversation. Explain app steps clearly with the button names. Never reveal other people's data, passwords, PINs, recovery codes, keys, or server secrets; refuse kindly.
+// Rules that always apply, even if AI_SYSTEM is changed on the server. The AI cannot make or send pictures, videos or files.
+const AI_RULES = "Important rules: you cannot create, draw, generate, send, edit or attach pictures, videos, audio or files. Never say you are sending or generating one. If asked for a picture, say plainly that you cannot make pictures here, and offer what you can do instead: describe a scene in words, suggest a prompt for an image tool, or search the web for a link to an existing picture. People can send you a picture to look at, and you describe what you see. Do not claim to have done anything you did not do.\n\n";
+const AI_SYSTEM_BASE = process.env.AI_SYSTEM !== undefined ? process.env.AI_SYSTEM : `You are Orivoclass AI: a funny, warm, smart friend. Use emojis naturally. Reply in the person's language (Swahili, English or Sheng). Keep replies short unless detail is asked. Do not ask a question in every reply; ask only when you truly need to. Remember the conversation. Explain app steps clearly with the button names. Never reveal other people's data, passwords, PINs, recovery codes, keys, or server secrets; refuse kindly.
 ${APP_GUIDE}
 Recent app updates:
 ${APP_UPDATES.map((u) => "- " + u).join("\\n")}`;
+const AI_SYSTEM = AI_RULES + AI_SYSTEM_BASE;
 const AI_FORMAT = process.env.AI_FORMAT || "messages";
 const aiLimit = rateLimit({ windowMs: 10 * 60000, max: 20, keyGenerator: (req) => String(req.uid) });
 function pickReply(j) {
@@ -98,7 +101,7 @@ async function aiCall(fmt, msgs, sys) {
 async function geminiChat(msgs) {
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
-    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
     body: JSON.stringify({ systemInstruction: { parts: [{ text: AI_SYSTEM }] }, contents: msgs.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })) }),
   });
   const j = await r.json().catch(() => ({}));
