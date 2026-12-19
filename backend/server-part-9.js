@@ -62,9 +62,15 @@ async function nudityCheck(dataUrl) {
   return { blocked: score >= 0.8, score };
 }
 
+// A short memory of the first page, so checks that come close together do not each rebuild the ranking.
+const FEED_MEMO = new Map();
 app.get("/api/feed", need, wrap(async (req, res) => {
   const following = req.query.scope === "following";
   const off = Math.max(0, Math.min(100000, parseInt(req.query.offset, 10) || 0));
+  const memoKey = req.uid + "|" + (following ? "f" : "y") + "|" + off;
+  const memo = FEED_MEMO.get(memoKey);
+  if (off === 0 && memo && Date.now() - memo.t < 2000) return res.json({ posts: memo.posts });
+  if (off === 0) { const sendOld = res.json.bind(res); res.json = (body) => { if (body && Array.isArray(body.posts)) FEED_MEMO.set(memoKey, { t: Date.now(), posts: body.posts }); if (FEED_MEMO.size > 2000) FEED_MEMO.clear(); return sendOld(body); }; }
   if (following) {
     const r = await db.query(`SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id
       WHERE ${POST_OK} AND (p.user_id=$1 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=p.user_id))
