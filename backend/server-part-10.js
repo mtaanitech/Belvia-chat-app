@@ -12,6 +12,15 @@ app.get("/api/me/extras", need, wrap(async (req, res) => {
   res.json({ locked: !!(u && u.locked), suggest: !(u && u.no_suggest), requests: reqs.rows });
 }));
 
+// The set-up step after sign-up: about, public or private, country and county (the photo is added separately).
+app.put("/api/me/setup", need, wrap(async (req, res) => {
+  const about = String(req.body.about || "").trim().slice(0, 200);
+  const county = String(req.body.county || "").trim().slice(0, 40) || null;
+  const country = String(req.body.country || "").toUpperCase().slice(0, 2) || null;
+  const locked = req.body.private === true;
+  await db.query("UPDATE users SET about=$2, county=$3, country=COALESCE($4, country), locked=$5 WHERE id=$1", [req.uid, about, county, country, locked]);
+  res.json({ ok: true });
+}));
 app.put("/api/me/privacy", need, privacyLimit, wrap(async (req, res) => {
   const b = req.body || {};
   if (typeof b.locked === "boolean") {
