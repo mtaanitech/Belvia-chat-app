@@ -2557,8 +2557,9 @@ function topbar() {
   return '<div class="hd" style="padding-top:12px"><button class="ib" data-a="tab" data-t="me" aria-label="Menu">' + ico("M3 6h18M3 12h18M3 18h18") + '</button>' +
     '<h1 data-a="fref" style="font-size:22px;font-weight:800;color:var(--ac);cursor:pointer;margin:0;flex:1;text-align:center">Orivoclass</h1>' +
     '<button class="ib" data-a="notifs" aria-label="Notifications" style="position:relative">' + ico("M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0") + bellBadge() + '</button>' +
+    '<button class="ib" data-a="findpeopleopen" aria-label="Find people">' + ico("M9 7a4 4 0 100 8 4 4 0 000-8zM3 21v-2a4 4 0 014-4h4a4 4 0 014 4v2M16 3.13a4 4 0 010 7.75M21 21v-2a4 4 0 00-3-3.85") + '</button>' +
     '<button class="ib" data-a="sq" aria-label="Search">' + ico(SRCH) + '</button></div>' +
-    '<div class="tabs">' + [["calls", "Phone"], ["singles", "Singles"]].map((x) => '<button data-a="tab" data-t="' + x[0] + '" class="' + (V.tab == x[0] ? "on" : "") + '">' + x[1] + "</button>").join("") + "</div>";
+    '<div class="tabs">' + [["calls", "Phone", IC.calls], ["singles", "Singles", IC.singles]].map((x) => '<button data-a="tab" data-t="' + x[0] + '" class="' + (V.tab == x[0] ? "on" : "") + '" style="display:flex;align-items:center;justify-content:center;gap:6px">' + ico(x[2]) + x[1] + "</button>").join("") + "</div>";
 }
 function main() {
   const t = V.tab; let b = "", f = "";
