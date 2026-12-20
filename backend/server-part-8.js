@@ -135,6 +135,8 @@ CREATE TABLE IF NOT EXISTS sms_events(id bigserial PRIMARY KEY, provider text NO
 ALTER TABLE users ADD COLUMN IF NOT EXISTS hide_phone boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS music_tracks(id bigserial PRIMARY KEY, title text NOT NULL, artist text NOT NULL, license text NOT NULL, mime text NOT NULL, data text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS county text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS dob date;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS gender text;
 CREATE TABLE IF NOT EXISTS ai_messages(id bigserial PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, role text NOT NULL, content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS ai_user ON ai_messages(user_id, id);
 ALTER TABLE statuses ADD COLUMN IF NOT EXISTS image text;
