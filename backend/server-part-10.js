@@ -1316,7 +1316,7 @@ app.post("/hooks/talks", wrap(async (req, res) => {
   const raw = JSON.stringify(body).slice(0, 4000);
   await db.query("INSERT INTO sms_events(event,message_id,recipient,status,raw) VALUES($1,$2,$3,$4,$5)",
     [String(body.event || body.type || "").slice(0, 60), String(data.id || body.id || "").slice(0, 120), String(data.to || data.recipient || "").slice(0, 40), String(data.status || "").slice(0, 40), raw]);
-  console.log("SMS event:", String(body.event || body.type || "?"), "| to:", String(body.event || body.type || "?"), "| to:", String(data.to || data.recipient || "?"), "| status:", String(data.status || "?"), "| id:", String(data.id || body.id || "?"));
+  console.log("SMS event:", String(body.event || body.type || "?"), "| to:", String(data.to || data.recipient || "?"), "| status:", String(data.status || "?"), "| id:", String(data.id || body.id || "?"));
   res.json({ ok: true });
 }));
 // The newest events, for checking delivery (owner-only, key from the server settings).
@@ -1334,4 +1334,48 @@ if (process.env.RENDER_EXTERNAL_URL) {
     fetch(process.env.RENDER_EXTERNAL_URL.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(15000) }).catch(() => {});
   }, 10 * 60 * 1000);
 }
+
+// ---- Music library: royalty-free tracks the admin uploads. Anyone signed in can listen and save one to the phone. ----
+app.post("/api/admin/music", adminLimit, adminOnly, wrap(async (req, res) => {
+  const title = String(req.body.title || "").trim().slice(0, 80), artist = String(req.body.artist || "").trim().slice(0, 80), license = String(req.body.license || "").trim().slice(0, 200);
+  if (!title || !artist || !license) return bad(res, "Add the title, the artist and the license.");
+  const m = /^data:(audio\/(?:mpeg|mp4|aac|ogg|wav));base64,([A-Za-z0-9+\/=]+)$/.exec(String(req.body.data || ""));
+  if (!m) return bad(res, "Upload an MP3, M4A, AAC, OGG or WAV file.");
+  if (m[2].length > 7000000) return bad(res, "The file is too big. Keep a track under about 5 MB.");
+  const r = await db.query("INSERT INTO music_tracks(title,artist,license,mime,data) VALUES($1,$2,$3,$4,$5) RETURNING id", [title, artist, license, m[1], m[2]]);
+  res.json({ ok: true, id: r.rows[0].id });
+}));
+app.get("/api/music", need, wrap(async (req, res) => {
+  const r = await db.query("SELECT id, title, artist, license, created_at FROM music_tracks ORDER BY id DESC LIMIT 200");
+  res.json({ tracks: r.rows });
+}));
+app.get("/api/music/:id/file", wrap(async (req, res) => {
+  if (!numId(req.params.id)) return bad(res, "Invalid id.");
+  const r = await db.query("SELECT title, mime, data FROM music_tracks WHERE id=$1", [req.params.id]);
+  if (!r.rows[0]) return bad(res, "Not found.", 404);
+  res.setHeader("Content-Type", r.rows[0].mime);
+  res.setHeader("Accept-Ranges", "bytes");
+  if (req.query.dl === "1") res.setHeader("Content-Disposition", 'attachment; filename="' + r.rows[0].title.replace(/[^a-zA-Z0-9 _-]/g, "") + '.mp3"');
+  res.send(Buffer.from(r.rows[0].data, "base64"));
+}));
+// Find people: people on Orivoclass you can follow. Private accounts, blocked people and banned accounts are left out.
+// My county: used to suggest people who live in the same county.
+app.put("/api/me/county", need, wrap(async (req, res) => {
+  const county = String(req.body.county || "").trim().slice(0, 40);
+  await db.query("UPDATE users SET county=$2 WHERE id=$1", [req.uid, county || null]);
+  res.json({ ok: true, county: county || null });
+}));
+app.get("/api/people/suggest", need, wrap(async (req, res) => {
+  const q = String(req.query.q || "").trim().slice(0, 40).replace(/[%_\\]/g, "\\$&");
+  const r = await db.query(`SELECT u.id, u.name, u.about, u.county,
+      (u.county IS NOT NULL AND lower(u.county) = (SELECT lower(county) FROM users WHERE id=$1)) AS same_county,
+      (SELECT count(*)::int FROM follows f WHERE f.followee=u.id) AS followers,
+      EXISTS (SELECT 1 FROM follows f WHERE f.follower=$1 AND f.followee=u.id) AS am_following,
+      EXISTS (SELECT 1 FROM follows f WHERE f.follower=u.id AND f.followee=$1) AS follows_me
+    FROM users u
+    WHERE u.id<>$1 AND NOT u.banned AND NOT u.locked AND u.name ILIKE $2
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=$1 AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=$1))
+    ORDER BY same_county DESC, followers DESC, u.id DESC LIMIT 40`, [req.uid, q ? "%" + q + "%" : "%"]);
+  res.json({ people: r.rows });
+}));
 // END OF PART 10
