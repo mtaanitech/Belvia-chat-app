@@ -157,6 +157,7 @@ app.post("/api/posts/:id/like", need, socialLimit, wrap(async (req, res) => {
     await db.query("INSERT INTO post_likes(post_id,user_id,emoji) VALUES($1,$2,$3) ON CONFLICT (post_id,user_id) DO UPDATE SET emoji=EXCLUDED.emoji", [req.params.id, req.uid, emoji]);
     await notifyLike(req.params.id, req.uid);
   }
+  FEED_MEMO.clear(); // the next feed shows this like at once
   const mine = (await db.query("SELECT emoji FROM post_likes WHERE post_id=$1 AND user_id=$2", [req.params.id, req.uid])).rows[0];
   res.json({ ok: true, my_reaction: mine ? mine.emoji : null });
 }));
