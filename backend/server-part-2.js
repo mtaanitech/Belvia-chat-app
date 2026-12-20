@@ -1,5 +1,12 @@
 // ---- Auth ----
 app.post("/api/signup", authLimit, wrap(async (req, res) => {
+  // Date of birth and gender: asked when signing up. Date of birth is used to check the age (18+ for Singles).
+  const dobIn = String(req.body.dob || "");
+  const genderIn = String(req.body.gender || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dobIn) || isNaN(new Date(dobIn).getTime())) return bad(res, "Enter your date of birth.");
+  const ageYears = (Date.now() - new Date(dobIn).getTime()) / (365.25 * 86400000);
+  if (ageYears < 13) return bad(res, "You must be at least 13 years old to use Orivoclass.");
+  if (!["male", "female", "other"].includes(genderIn)) return bad(res, "Choose your gender.");
   if (await countryOff(req.body.country)) return bad(res, "Orivoclass is not available in this country right now. This country card is not available right now.", 403);
   const name = String(req.body.name || "").trim().slice(0, 60);
   const phone = phoneOf(req.body.phone);
@@ -29,8 +36,8 @@ app.post("/api/signup", authLimit, wrap(async (req, res) => {
     } else {
       if (rs) { await db.query("DELETE FROM users WHERE id=$1", [rs.user_id]); await db.query("DELETE FROM account_resets WHERE id=$1", [rs.id]); } // start fresh
       r = await db.query(
-        "INSERT INTO users(phone,name,pass_hash,recovery_hash,country) VALUES($1,$2,$3,$4,$5) RETURNING *",
-        [phone, name, hash, hashCode(code), String(req.body.country || "").toUpperCase().slice(0, 2) || null]
+        "INSERT INTO users(phone,name,pass_hash,recovery_hash,country,dob,gender) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+        [phone, name, hash, hashCode(code), String(req.body.country || "").toUpperCase().slice(0, 2) || null, dobIn, genderIn]
       );
     }
     await db.query("DELETE FROM otps WHERE phone=$1", [phone]);
@@ -66,7 +73,7 @@ app.post("/api/login", authLimit, wrap(async (req, res) => {
   if (!u || !(await bcrypt.compare(String(req.body.password || ""), u.pass_hash)))
     return bad(res, "Wrong number or password.", 401);
   const lm = await lockMsg(u);
-  if (lm) return res.status(403).json({ error: lm, appeal: true });
+  if (lm) return res.status(403).json({ error: lm, appeal: true, pending: (await db.query("SELECT 1 FROM sanctions WHERE user_id=$1 AND appeal_status='pending' LIMIT 1", [u.id])).rowCount > 0 });
   const dev = cleanDev(req.body.device);
   // A device that is already known (any tab of this browser, or a phone used before) signs in without approval.
   if (dev && (await db.query("SELECT 1 FROM trusted_devices WHERE user_id=$1 AND device_id=$2", [u.id, dev])).rowCount) {
@@ -205,7 +212,7 @@ app.post("/api/recover", authLimit, wrap(async (req, res) => {
   if (!u || !u.recovery_hash || u.recovery_hash !== hashCode(req.body.code))
     return bad(res, "Wrong number or recovery code.", 401);
   const lmR = await lockMsg(u);
-  if (lmR) return res.status(403).json({ error: lmR, appeal: true });
+  if (lmR) return res.status(403).json({ error: lmR, appeal: true, pending: (await db.query("SELECT 1 FROM sanctions WHERE user_id=$1 AND appeal_status='pending' LIMIT 1", [u.id])).rowCount > 0 });
   const code = makeCode();
   await db.query("UPDATE users SET pass_hash=$2, recovery_hash=$3 WHERE id=$1", [u.id, await bcrypt.hash(password, 10), hashCode(code)]);
   await db.query("DELETE FROM sessions WHERE user_id=$1", [u.id]); // recovery signs out every other device
