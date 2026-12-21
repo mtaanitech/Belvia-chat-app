@@ -695,6 +695,36 @@ async function notifyLike(postId, actor) {
   const dup = await db.query("SELECT 1 FROM notifications WHERE user_id=$1 AND actor_id=$2 AND kind='like' AND post_id=$3 LIMIT 1", [owner.user_id, actor, postId]);
   if (!dup.rowCount) await notifyRow(owner.user_id, actor, "like", postId, null);
 }
+// Group tags: @followers (2 a day) and @friends (1 a day). Tagging notifies the tagger's followers or friends.
+const GROUP_TAG_LIMIT = { followers: 2, friends: 1 };
+const FOLLOW_DAILY_LIMIT = 356; // follow requests a person can send in 24 hours
+async function groupTagsLeft(uid) {
+  const rows = (await db.query("SELECT kind, uses FROM mention_uses WHERE user_id=$1 AND day=CURRENT_DATE", [uid])).rows;
+  const used = { followers: 0, friends: 0 };
+  rows.forEach((r) => { used[r.kind] = r.uses; });
+  return { followers: Math.max(0, GROUP_TAG_LIMIT.followers - used.followers), friends: Math.max(0, GROUP_TAG_LIMIT.friends - used.friends) };
+}
+async function useGroupTag(uid, kind) {
+  if (!(await groupTagsLeft(uid))[kind]) return false;
+  await db.query("INSERT INTO mention_uses(user_id,kind,day,uses) VALUES($1,$2,CURRENT_DATE,1) ON CONFLICT (user_id,kind,day) DO UPDATE SET uses=mention_uses.uses+1", [uid, kind]);
+  return true;
+}
+async function notifyGroupTag(uid, kind, postId) {
+  const sql = kind === "friends"
+    ? "SELECT a.followee AS id FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 LIMIT 2000"
+    : "SELECT follower AS id FROM follows WHERE followee=$1 LIMIT 2000";
+  const people = (await db.query(sql, [uid])).rows;
+  for (const p of people) await db.query("INSERT INTO notifications(user_id,actor_id,kind,post_id) VALUES($1,$2,'tag',$3)", [p.id, uid, postId]).catch(() => {});
+}
+// Finds @followers / @friends in a text. Each one is used only while the daily limit allows it.
+async function groupTagsIn(uid, text, postId) {
+  const t = String(text || "").toLowerCase();
+  const kinds = [];
+  if (/@followers\b/.test(t)) kinds.push("followers");
+  if (/@friends\b/.test(t)) kinds.push("friends");
+  for (const k of kinds) { if (await useGroupTag(uid, k)) await notifyGroupTag(uid, k, postId); }
+}
+app.get("/api/me/mention-quota", need, wrap(async (req, res) => { res.json(await groupTagsLeft(req.uid)); }));
 async function notifyComment(postId, actor, commentId, parentId, mentions) {
   const owner = (await db.query("SELECT user_id FROM posts WHERE id=$1", [postId])).rows[0];
   if (owner) await notifyRow(owner.user_id, actor, "comment", postId, commentId);
