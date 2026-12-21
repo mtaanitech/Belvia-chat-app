@@ -224,7 +224,10 @@ app.post("/api/calls", need, callStart, wrap(async (req, res) => {
   const to = req.body.to.toLowerCase(), kind = req.body.kind === "video" ? "video" : "voice";
   if (!(await db.query("SELECT 1 FROM users WHERE id=$1 AND NOT banned", [to])).rowCount) return bad(res, "Not found.", 404);
   if (await sgBlocked(req.uid, to)) return bad(res, "This person cannot be called right now.", 403);
-  if (!(await db.query("SELECT 1 FROM contacts WHERE owner=$1 AND contact=$2", [to, req.uid])).rowCount) return bad(res, "You can only call people who have saved your number.", 403);
+  // People you can call: those who saved your number, and people you follow each other with (friends).
+  const savedMe = (await db.query("SELECT 1 FROM contacts WHERE owner=$1 AND contact=$2", [to, req.uid])).rowCount > 0;
+  const friends = (await db.query("SELECT 1 FROM follows a JOIN follows b ON b.follower=a.followee AND b.followee=a.follower WHERE a.follower=$1 AND a.followee=$2", [req.uid, to])).rowCount > 0;
+  if (!savedMe && !friends) return bad(res, "You can call people who have saved your number, or your friends.", 403);
   await expireCalls();
   if ((await db.query("SELECT 1 FROM calls WHERE (caller=$1 OR callee=$1) AND status IN ('ringing','active')", [req.uid])).rowCount) return bad(res, "You are already in a call.", 409);
   if ((await db.query("SELECT 1 FROM calls WHERE (caller=$1 OR callee=$1) AND status IN ('ringing','active')", [to])).rowCount) {
@@ -276,14 +279,21 @@ app.post("/api/calls/:id/end", need, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Clear my call history: only on my side. The other person keeps theirs.
+app.post("/api/calls/clear", need, wrap(async (req, res) => {
+  await db.query("INSERT INTO call_clears(user_id, cleared_at) VALUES($1, now()) ON CONFLICT (user_id) DO UPDATE SET cleared_at=now()", [req.uid]);
+  res.json({ ok: true });
+}));
 app.get("/api/calls", need, wrap(async (req, res) => {
   await expireCalls();
   const r = await db.query(
     `SELECT c.id, c.kind, c.status, c.created_at, c.answered_at, c.ended_at, (c.caller=$1) AS outgoing, u.id AS peer_id,
+            CASE WHEN u.hide_phone THEN NULL ELSE u.phone END AS peer_phone,
             COALESCE(NULLIF(k.alias,''), CASE WHEN k.contact IS NOT NULL THEN u.name ELSE u.phone END) AS peer_name
      FROM calls c JOIN users u ON u.id = CASE WHEN c.caller=$1 THEN c.callee ELSE c.caller END
      LEFT JOIN contacts k ON k.owner=$1 AND k.contact=u.id
-     WHERE c.caller=$1 OR c.callee=$1 ORDER BY c.created_at DESC LIMIT 50`, [req.uid]);
+     WHERE (c.caller=$1 OR c.callee=$1) AND c.created_at > COALESCE((SELECT cleared_at FROM call_clears WHERE user_id=$1), 'epoch'::timestamptz)
+     ORDER BY c.created_at DESC LIMIT 50`, [req.uid]);
   res.json({ calls: r.rows });
 }));
 // END OF PART 5
