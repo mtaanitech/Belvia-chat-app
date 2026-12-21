@@ -42,6 +42,7 @@ app.post("/api/posts", need, postLimit, wrap(async (req, res) => {
   const videoId = /^[a-f0-9]{32}$/.test(String(req.body.video_id || "")) ? req.body.video_id : null;
   if (!body && !image && !videoId) return bad(res, "Write something, add a photo, or add a video first.");
   const r = await db.query("INSERT INTO posts(user_id,body,image,audience,video_id) VALUES($1,$2,$3,$4,$5) RETURNING id", [req.uid, body, image, req.body.audience === "followers" ? "followers" : "public", videoId]);
+  await groupTagsIn(req.uid, body, r.rows[0].id).catch(() => {}); // @followers / @friends in the text
   res.json({ id: r.rows[0].id });
 }));
 
@@ -190,6 +191,7 @@ app.post("/api/posts/:id/comments", need, commentLimit, wrap(async (req, res) =>
   }
   const ins = await db.query("INSERT INTO post_comments(post_id,user_id,body,parent_id,image) VALUES($1,$2,$3,$4,$5) RETURNING id", [req.params.id, req.uid, body, parent, image]);
   await notifyComment(req.params.id, req.uid, ins.rows[0].id, parent, Array.isArray(req.body.mentions) ? req.body.mentions : []);
+  await groupTagsIn(req.uid, body, req.params.id).catch(() => {});
   res.json({ ok: true });
 }));
 app.delete("/api/comments/:id", need, wrap(async (req, res) => { // your own comment, or any comment on your own post
@@ -202,6 +204,8 @@ app.post("/api/follow/:uid", need, socialLimit, wrap(async (req, res) => {
   if (!isId(req.params.uid) || req.params.uid.toLowerCase() === req.uid) return bad(res, "Invalid id.");
   const t = req.params.uid.toLowerCase();
   if (!(await db.query("SELECT 1 FROM users WHERE id=$1 AND NOT banned", [t])).rowCount || (await sgBlocked(req.uid, t))) return bad(res, "This person is not available.", 404);
+  const sentToday = (await db.query("SELECT count(*)::int AS n FROM follows WHERE follower=$1 AND created_at > now() - interval '24 hours'", [req.uid])).rows[0].n;
+  if (sentToday >= FOLLOW_DAILY_LIMIT) return bad(res, "You can send up to " + FOLLOW_DAILY_LIMIT + " follow requests in 24 hours. Try again tomorrow.", 429);
   const lk = (await db.query("SELECT locked FROM users WHERE id=$1", [t])).rows[0];
   if (lk && lk.locked) { // private account: they approve the request first
     await db.query("INSERT INTO follow_requests(follower,followee) VALUES($1,$2) ON CONFLICT DO NOTHING", [req.uid, t]);
