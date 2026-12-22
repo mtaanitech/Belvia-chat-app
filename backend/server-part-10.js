@@ -1414,7 +1414,7 @@ app.get("/api/people/suggest", need, wrap(async (req, res) => {
     FROM users u
     WHERE u.id<>$1 AND NOT u.banned AND NOT u.locked AND u.name ILIKE $2
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=$1 AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=$1))
-    ORDER BY same_county DESC, followers DESC, u.id DESC LIMIT 40`, [req.uid, q ? "%" + q + "%" : "%"]);
+    ORDER BY am_following ASC, same_county DESC, followers DESC, u.id DESC LIMIT 40`, [req.uid, q ? "%" + q + "%" : "%"]);
   res.json({ people: r.rows });
 }));
 // END OF PART 10
